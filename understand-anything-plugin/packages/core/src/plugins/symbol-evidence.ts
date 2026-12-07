@@ -30,6 +30,7 @@ const JS_INSTALLERS = new Set(["defineProperty", "defineProperties", "__defineGe
 const PY_INSTALLERS = new Set(["setattr", "__setattr__", "new_class"]);
 const JS_EVALUATORS = new Set(["eval", "Function"]);
 const PY_EVALUATORS = new Set(["eval", "exec"]);
+const PRIMITIVES = new Set(["number", "string", "true", "false", "null", "integer", "float", "none"]);
 
 function member(node: Node | null): { object: Node | null; name: string | null } | null {
   node = unwrap(node);
@@ -180,7 +181,9 @@ export function collectSymbolEvidence(root: Node, structure: StructuralAnalysis,
           for (const child of value ? [value] : part.namedChildren) inspect(child);
         }
       };
-      if (target) inspect(target);
+      // A primitive stored at any key is never a callable or class, so the store installs neither.
+      const stored = ["assignment_expression", "assignment"].includes(node.type) ? unwrap(node.childForFieldName("right")) : null;
+      if (target && !(stored && PRIMITIVES.has(stored.type))) inspect(target);
     }
     if (isShell && node.type === "command" && node.childForFieldName("name")?.text === "eval") {
       add(node, UNKNOWN_SCOPE, null, "Dynamic code or class evaluation", null);

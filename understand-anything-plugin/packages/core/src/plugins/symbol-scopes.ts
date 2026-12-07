@@ -17,6 +17,9 @@ export const CLASS_NODES = new Set(["class", "module", "class_declaration", "abs
 export const FUNCTION_NODES = new Set(["method", "singleton_method", "method_definition", "function_definition",
   "function_declaration", "generator_function_declaration", "generator_function", "function_item", "method_declaration", "constructor_declaration", "arrow_function", "function_expression", "lambda"]);
 const FRESH_CONTAINERS = new Set(["dictionary", "list", "set", "dictionary_comprehension", "list_comprehension", "set_comprehension"]);
+const JS_FRESH_CONSTRUCTORS = new Set(["Object", "Array", "Map", "Set", "ArrayBuffer", "Int8Array", "Uint8Array",
+  "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array",
+  "BigInt64Array", "BigUint64Array"]);
 const METHODS = new Set(["method", "singleton_method", "method_definition", "method_declaration", "constructor_declaration"]);
 type Target = () => SymbolScope;
 const fixed = (value: SymbolScope): Target => () => value;
@@ -149,8 +152,17 @@ export function buildSymbolScopes(root: Node, language: string) {
       const direct = unwrap(value);
       const bindingName = identifier(node.childForFieldName("name"));
       const target = bindingName ? classBinding(bindingName, destination, node) : unknownTarget;
+      // The Python rule below, for JS: a fresh object, array or builtin container held by a
+      // function-local name is never a namespace, so `o = {}; o[k] = v` cannot install a symbol.
+      // A constructor is builtin only while unbound here; a rebinding of the name stays unknown.
+      const constructor = direct?.type === "new_expression" ? identifier(direct.childForFieldName("constructor")) : null;
+      const fresh = isJS && destination.localDeclarations && direct
+        && (["object", "array"].includes(direct.type) || constructor !== null && JS_FRESH_CONSTRUCTORS.has(constructor));
+      const freshTarget: Target = () => !constructor || lookup(destination, constructor) === undefined
+        ? { kind: "local", id: destination.id } : UNKNOWN_SCOPE;
       for (const binding of targets(node.childForFieldName("name"))) bind(destination, binding, node,
-        direct && classExpression(direct) && binding === bindingName ? target : unknownTarget);
+        direct && classExpression(direct) && binding === bindingName ? target
+          : fresh && binding === bindingName ? freshTarget : unknownTarget);
       if (value) valueRegion = { target, directValue: direct!.id };
     } else if (isJS && ["assignment_expression", "augmented_assignment_expression"].includes(node.type)) {
       assignments.push({ node, scope });

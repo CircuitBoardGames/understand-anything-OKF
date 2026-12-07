@@ -348,13 +348,38 @@ describe('scoped symbol evidence contract', () => {
     ['vars() of a module', 'd = vars(sys.modules[__name__])', 'unknown'],
     ['a dict rebound to globals()', 'd = {}\n    d = globals()', 'unknown'],
   ])('a Python variable-key store into %s decides whether a deleted g() is confirmed', (_, bind, status) => {
-    const code = `import sys\ndef f(k):\n    ${bind}\n    d[k] = 1\n    return d\n`;
+    const code = `import sys\ndef f(k):\n    ${bind}\n    d[k] = k\n    return d\n`;
     const beforeSource = `${code}\n\ndef g():\n    return 2\n`;
     expect(classify('py', code, { beforeSource, name: 'g' }).result.missing[0].status).toBe(status);
   });
 
+  it.each([
+    ['a fresh local object', 'const d = {};', 'deleted'],
+    ['a fresh local object with a type', 'const d: Record<string, unknown> = { a: 1 };', 'deleted'],
+    ['a fresh local array', 'let d = [];', 'deleted'],
+    ['a fresh local typed array', 'const d = new Uint32Array(4);', 'deleted'],
+    ['a typed array whose constructor is shadowed', 'const Uint32Array = (n: number) => exports; const d = new Uint32Array(4);', 'unknown'],
+    ['a fresh object rebound to exports', 'let d = {}; d = exports;', 'unknown'],
+    ['a call result', 'const d = make();', 'unknown'],
+  ])('a TS variable-key store into %s decides whether a deleted g() is confirmed', (_, bind, status) => {
+    const code = `function f(k: string, v: unknown) {\n  ${bind}\n  d[k] = v;\n  return d;\n}\n`;
+    const beforeSource = `${code}\nfunction g() { return 2; }\n`;
+    expect(classify('ts', code, { beforeSource, name: 'g' }).result.missing[0].status).toBe(status);
+  });
+
+  it.each([
+    ['ts', 'function f(o: any, k: string) {\n  o.data[k] = 255;\n}\n', 'deleted'],
+    ['ts', 'function f(o: any, k: string) {\n  o.data[k] = "x";\n}\n', 'deleted'],
+    ['ts', 'function f(o: any, k: string, v: unknown) {\n  o.data[k] = v;\n}\n', 'unknown'],
+    ['py', 'def f(o, k):\n    o.data[k] = None\n', 'deleted'],
+    ['py', 'def f(o, k, v):\n    o.data[k] = v\n', 'unknown'],
+  ])('a %s variable-key store of %j decides by whether the value is a primitive literal', (extension, code, status) => {
+    const beforeSource = extension === 'py' ? `${code}\n\ndef g():\n    return 2\n` : `${code}\nfunction g() { return 2; }\n`;
+    expect(classify(extension, code, { beforeSource, name: 'g' }).result.missing[0].status).toBe(status);
+  });
+
   it('a Python variable-key store into a parameter still blocks a deleted g() (control)', () => {
-    const code = 'def f(d, k):\n    d[k] = 1\n';
+    const code = 'def f(d, k):\n    d[k] = k\n';
     expect(classify('py', code, { beforeSource: `${code}\n\ndef g():\n    return 2\n`, name: 'g' })
       .result.missing[0].status).toBe('unknown');
   });
