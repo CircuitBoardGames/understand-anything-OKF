@@ -17,7 +17,8 @@ export const CLASS_NODES = new Set(["class", "module", "class_declaration", "abs
 export const FUNCTION_NODES = new Set(["method", "singleton_method", "method_definition", "function_definition",
   "function_declaration", "generator_function_declaration", "generator_function", "function_item", "method_declaration", "constructor_declaration", "arrow_function", "function_expression", "lambda"]);
 const FRESH_CONTAINERS = new Set(["dictionary", "list", "set", "dictionary_comprehension", "list_comprehension", "set_comprehension"]);
-const JS_FRESH_CONSTRUCTORS = new Set(["Object", "Array", "Map", "Set", "ArrayBuffer", "Int8Array", "Uint8Array",
+// Not Object: `new Object(x)` returns x itself when x is an object.
+const JS_FRESH_CONSTRUCTORS = new Set(["Array", "Map", "Set", "ArrayBuffer", "Int8Array", "Uint8Array",
   "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array",
   "BigInt64Array", "BigUint64Array"]);
 const METHODS = new Set(["method", "singleton_method", "method_definition", "method_declaration", "constructor_declaration"]);
@@ -158,7 +159,8 @@ export function buildSymbolScopes(root: Node, language: string) {
       const constructor = direct?.type === "new_expression" ? identifier(direct.childForFieldName("constructor")) : null;
       const fresh = isJS && destination.localDeclarations && direct
         && (["object", "array"].includes(direct.type) || constructor !== null && JS_FRESH_CONSTRUCTORS.has(constructor));
-      const freshTarget: Target = () => !constructor || lookup(destination, constructor) === undefined
+      // Looked up where `new` runs, not where a `var` hoists to: a block can shadow the builtin.
+      const freshTarget: Target = () => !constructor || lookup(scope, constructor) === undefined
         ? { kind: "local", id: destination.id } : UNKNOWN_SCOPE;
       for (const binding of targets(node.childForFieldName("name"))) bind(destination, binding, node,
         direct && classExpression(direct) && binding === bindingName ? target

@@ -361,6 +361,9 @@ describe('scoped symbol evidence contract', () => {
     ['a typed array whose constructor is shadowed', 'const Uint32Array = (n: number) => exports; const d = new Uint32Array(4);', 'unknown'],
     ['a fresh object rebound to exports', 'let d = {}; d = exports;', 'unknown'],
     ['a call result', 'const d = make();', 'unknown'],
+    ['new Object(exports), which returns exports', 'const d = new Object(exports);', 'unknown'],
+    ['a typed array whose constructor a block shadows', '{ class Uint32Array { constructor() { return exports; } } var d = new Uint32Array(); }', 'unknown'],
+    ['a typed array a catch parameter shadows', 'try {} catch (Uint32Array) { var d = new Uint32Array(); }', 'unknown'],
   ])('a TS variable-key store into %s decides whether a deleted g() is confirmed', (_, bind, status) => {
     const code = `function f(k: string, v: unknown) {\n  ${bind}\n  d[k] = v;\n  return d;\n}\n`;
     const beforeSource = `${code}\nfunction g() { return 2; }\n`;

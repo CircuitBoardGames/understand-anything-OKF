@@ -182,7 +182,9 @@ export function collectSymbolEvidence(root: Node, structure: StructuralAnalysis,
         }
       };
       // A primitive stored at any key is never a callable or class, so the store installs neither.
-      const stored = ["assignment_expression", "assignment"].includes(node.type) ? unwrap(node.childForFieldName("right")) : null;
+      // Only for a plain property or index target: a pattern's default value can still hold a function.
+      const stored = ["assignment_expression", "assignment"].includes(node.type) && target && member(target)
+        ? unwrap(node.childForFieldName("right")) : null;
       if (target && !(stored && PRIMITIVES.has(stored.type))) inspect(target);
     }
     if (isShell && node.type === "command" && node.childForFieldName("name")?.text === "eval") {
