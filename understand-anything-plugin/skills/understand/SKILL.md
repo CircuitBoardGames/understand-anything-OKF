@@ -330,13 +330,21 @@ Run this phase for full analysis and for incremental plans where `rerunArchitect
 
 When this phase runs, read `references/phase-4-architecture.md` (beside this file) and run it in full.
 
+### Phase 4.5 — NAME CONTAINERS
+
+Runs right after Phase 4, only when Phase 4 ran. It is the last section of `references/phase-4-architecture.md` (beside this file), so running Phase 4 in full runs it.
+
 ---
 
 ## Phase 5 — TOUR
 
-Run this phase for full analysis and for incremental plans where `rerunTour === true`. For `PARTIAL_UPDATE`, dispatch no tour agent and do not rewrite the narrative; finalization only removes dangling node IDs from the existing steps.
+Run this phase for full analysis and for incremental plans where `rerunTour === true`. For `PARTIAL_UPDATE`, dispatch no tour agent and do not rewrite the narrative; finalization only removes dangling node IDs from the existing steps. The code-lessons step below runs under the same condition.
 
 When this phase runs, read `references/phase-5-tour.md` (beside this file) and run it in full.
+
+### Code Lessons — per-file learning explanations
+
+Runs whenever the tour is (re)built, under the same condition as Phase 5. It is the last section of `references/phase-5-tour.md` (beside this file), so running Phase 5 in full runs it.
 
 ### Incremental deterministic save gate
 
@@ -348,8 +356,16 @@ node "<SKILL_DIR>/finalize-incremental.mjs" "$PROJECT_ROOT"
 
 This helper validates/deduplicates nodes and edges, reconciles layers/tour, and independently reruns the shared symbol validator on the exact graph to be saved. It then atomically saves the graph, patches only changed fingerprints while preserving all others, removes deleted fingerprints, and only then advances `meta.json`. A cached successful merge report cannot bypass the save check. If symbol loss is first detected here, use the same one-retry procedure (`references/phase-2-incremental.md`), rerun merge and any required architecture/tour phases, then finalize again; if the retry was already used or remains unresolved, **STOP** with the old graph and baselines intact.
 
+**Lesson publication.** `$UA_DIR/code-lessons.json` is only ever written after the graph/tour it describes is saved, and only from lessons staged by the current invocation:
+
+- If this run attempted lessons, the finalizer exited successfully, and this run's staged `$UA_DIR/intermediate/code-lessons.normalized.json` exists, atomically move it over `$UA_DIR/code-lessons.json`.
+- If this run attempted lessons and they were skipped or failed (no staged document) while `$UA_DIR/code-lessons.json` exists, delete it — stale lessons with `tourOrder` badges for a rebuilt tour must not survive.
+- If the finalizer fails (**STOP**), touch nothing: the previous `$UA_DIR/code-lessons.json` stays beside the previous graph and tour.
+- If this run never attempted lessons — review-only `--review` reruns that skip Phase 5 and scratch cleanup, for example — leave `$UA_DIR/code-lessons.json` untouched, even when a staged document left behind by an earlier interrupted run is present; abandoned staged lessons must not be published beside a saved tour.
+- `PARTIAL_UPDATE` never attempts lessons (it keeps the existing file untouched — see the Code Lessons section above), so with no staged document the served sidecar stays as-is.
+
 - Without `--review`, report the incremental summary and **STOP**. Do not run Phase 6 or the full-save Phase 7; this is what prevents the ordinary local update from paying for whole-graph review.
-- With `--review`, copy the newly saved `$UA_DIR/knowledge-graph.json` to `$UA_DIR/intermediate/assembled-graph.json`, then continue to the full graph-reviewer path in Phase 6. Do not run the inline default reviewer.
+- With `--review`, copy the newly saved `$UA_DIR/knowledge-graph.json` to `$UA_DIR/intermediate/assembled-graph.json`, then continue to the full graph-reviewer path in Phase 6. Do not run the inline default reviewer. Lessons were already published by the save gate above (or handled per its rules), so Phase 7's lesson publication is a **no-op** on this path.
 
 ---
 

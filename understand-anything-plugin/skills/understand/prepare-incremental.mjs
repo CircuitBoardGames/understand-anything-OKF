@@ -124,6 +124,8 @@ function clearIncrementalScratch(intermediateDir) {
     'batches.json',
     'layers.json',
     'tour.json',
+    'code-lessons.json',
+    'code-lessons.normalized.json',
     'incremental-symbol-report.json',
     'incremental-edge-candidates.json',
   ]);

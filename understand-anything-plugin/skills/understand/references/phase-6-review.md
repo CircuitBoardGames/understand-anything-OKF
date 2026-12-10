@@ -20,7 +20,7 @@ Assemble the full KnowledgeGraph JSON object:
   "nodes": [<all nodes from assembled-graph.json after Phase 3 review>],
   "edges": [<all edges from assembled-graph.json after Phase 3 review>],
   "layers": [<layers from Phase 4>],
-  "tour": [<steps from Phase 5>]
+  "tour": [<steps from `$UA_DIR/intermediate/tour.normalized.json` (Phase 5 — full runs; incremental `--review` reruns skip this assembly and keep the tour embedded in the graph the save gate copied)>]
 }
 ```
 
