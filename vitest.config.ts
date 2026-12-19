@@ -13,6 +13,7 @@ import { testTimeouts } from './understand-anything-plugin/vitest.shared';
 export default defineConfig({
   test: {
     ...testTimeouts,
+    setupFiles: ['./tests/setup-event-loop.mjs'],
     include: [
       'tests/**/*.test.{js,mjs,ts}',
       'understand-anything-plugin/src/**/*.test.{js,mjs,ts}',

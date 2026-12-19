@@ -225,12 +225,8 @@ function symbolFixture(count = 20, extraFiles = {}) {
   return { ...fixture, intermediate, dataDir, source, names, fileNode, classNode, methodNodes, read, write, persisted };
 }
 
-afterEach(async () => {
+afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  // These integration tests intentionally use synchronous child processes.
-  // Yield between cases so Vitest workers can service task-update RPC replies,
-  // especially on slower Windows runners where the full file exceeds 60s.
-  await new Promise(resolve => setImmediate(resolve));
 });
 
 describe('incremental symbol publication gate', () => {
@@ -657,7 +653,7 @@ describe('incremental symbol publication gate', () => {
       expect(spawnSync(process.execPath, [retryScript, f.root]).status).toBe(1);
       expect(f.persisted()).toEqual(before);
     }
-  });
+  }, 90_000);
 
   it('lists all 19 missing methods and blocks merge and direct finalize without advancing any baseline', () => {
     const f = symbolFixture();

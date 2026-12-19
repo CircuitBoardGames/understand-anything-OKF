@@ -73,9 +73,8 @@ function fixture() {
   return { root, ua, inter, graph, manifest, scan };
 }
 
-afterEach(async () => {
+afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  await new Promise(resolve => setImmediate(resolve));
 });
 
 function expectUnpublished(fixture) {
