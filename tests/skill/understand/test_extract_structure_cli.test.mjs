@@ -7,12 +7,6 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-// This synchronous subprocess suite can exceed 60 seconds on Windows. Yield
-// between cases so Vitest can service onTaskUpdate replies while tests run.
-afterEach(async () => {
-  await new Promise(resolve => setImmediate(resolve));
-});
-
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = resolve(__dirname, '../../../understand-anything-plugin/skills/understand/extract-structure.mjs');
 
