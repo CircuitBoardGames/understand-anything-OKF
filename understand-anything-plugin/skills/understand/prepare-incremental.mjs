@@ -678,6 +678,10 @@ async function main() {
   const missingImportEntries = currentInventory.filter(
     path => !Object.hasOwn(baselineScan?.importMap ?? {}, path),
   );
+  const changedPathSet = new Set(currentChangedPaths);
+  const rubyResolutionContextChanged = currentScan.files.some(
+    file => file.language === 'ruby' && changedPathSet.has(file.path),
+  );
   // Adding/removing a resolution candidate can change an unchanged importer's
   // winner (foo.ts vs foo.js vs foo/index.ts). Resolver configuration edits
   // likewise affect importers that did not change. Recompute the complete map
@@ -686,6 +690,7 @@ async function main() {
     requiresBaselineRebuild
     || analysis.newFiles.length > 0
     || deletedFiles.length > 0
+    || rubyResolutionContextChanged
     || currentChangedPaths.some(isImportResolverConfig);
   const importAnalysisPaths = importResolutionContextChanged
     ? currentInventory
