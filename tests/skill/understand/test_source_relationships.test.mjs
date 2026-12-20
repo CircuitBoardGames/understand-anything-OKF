@@ -48,6 +48,10 @@ describe('file-analysis relationship contract', () => {
     expect(graph.edges).toContainEqual(edge(`file:${path}`, `class:${path}:Worker`, 'contains'));
     expect(graph.edges).toContainEqual(edge(`file:${path}`, `function:${path}:${methodName}`, 'contains'));
     expect(graph.edges).not.toContainEqual(edge(`class:${path}:Worker`, `function:${path}:${methodName}`, 'contains'));
+    const ownership = edge(`class:${path}:Worker`, `function:${path}:${methodName}`, 'contains');
+    const ownedGraph = materializeAnalysis(context.root, context.extraction, { ...context.annotations, edges: [ownership] });
+    expect(ownedGraph.edges).toContainEqual(ownership);
+    expect(() => assertStructuralRelationships(ownedGraph.nodes, ownedGraph.edges)).not.toThrow();
   });
 
   it('preserves both React component owners with dependency and re-export relationships', async () => {

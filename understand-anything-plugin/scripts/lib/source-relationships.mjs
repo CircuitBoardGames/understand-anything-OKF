@@ -15,9 +15,8 @@ export function assertStructuralRelationships(nodes, edges) {
       if (source.type === 'function' && (!['function', 'class'].includes(target.type) || !nested(source, target))) {
         throw new Error(`Function contains requires a nested declaration range: ${edge.source} -> ${edge.target}`);
       }
-      if (source.type === 'class' && ['function', 'class'].includes(target.type)
-        && source.lineRange && target.lineRange && !nested(source, target)) {
-        throw new Error(`Class contains requires a nested declaration range: ${edge.source} -> ${edge.target}`);
+      if (source.type === 'class' && !['function', 'class'].includes(target.type)) {
+        throw new Error(`Class contains requires a declaration: ${edge.source} -> ${edge.target}`);
       }
     }
     if (edge.type === 'exports') {
