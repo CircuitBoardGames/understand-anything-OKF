@@ -1586,6 +1586,55 @@ describe('prepare-incremental.mjs', () => {
     expect(recovered.scan.importFailures).toEqual([]);
   });
 
+  it('publishes successful files while retaining a malformed Ruby file as pending', () => {
+    const { root, baseCommit } = setupRepository({
+      'app/models/ghost.rb': 'class Ghost; end\n',
+      'app/models/account.rb': 'class Account; end\n',
+      'app/controllers/client.rb': 'class Client; def run; Ghost.new; Account.new; end; end\n',
+      'src/a.ts': 'export const a = 1;\n',
+      'src/b.ts': 'export const b = 2;\n',
+      'src/c.ts': 'export const c = 3;\n',
+      'src/d.ts': 'export const d = 4;\n',
+    });
+    writeProjectFile(root, 'app/models/ghost.rb', 'class Ghost; end\nclass Broken <');
+    writeProjectFile(root, 'src/a.ts', 'export const a = 2;\n');
+    const head = commit(root, 'update source with malformed Ruby');
+    const { plan, scan } = prepare(root, baseCommit);
+    expect(plan.action).toBe('PARTIAL_UPDATE');
+    expect(plan.filesToReanalyze).toEqual(['app/models/ghost.rb', 'src/a.ts']);
+    expect(plan.filesToAnalyze).toEqual(['src/a.ts']);
+    expect(plan.preparedFailures).toEqual([{
+      stage: 'structure', filePath: 'app/models/ghost.rb', message: expect.stringContaining('Ruby parse failed'),
+    }]);
+    expect(scan.importFailures).toEqual([{
+      path: 'app/models/ghost.rb', stage: 'file-analyze', message: expect.stringContaining('Ruby parse failed'),
+    }]);
+    expect(scan.importMap['app/controllers/client.rb']).toEqual(['app/models/account.rb']);
+    const intermediate = join(root, '.ua', 'intermediate');
+    writeFileSync(join(intermediate, 'batch-1.json'), JSON.stringify({
+      nodes: [{ id: 'file:src/a.ts', type: 'file', filePath: 'src/a.ts', name: 'a.ts', summary: 'Exports 2', tags: [], complexity: 'simple' }],
+      edges: [],
+    }));
+    run(python, [mergeScript, root], root);
+    run(process.execPath, [finalizeScript, root], root);
+    const published = JSON.parse(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf8'));
+    expect(published.project.gitCommitHash).toBe(head);
+    expect(published.analysis.status).toBe('partial');
+    expect(published.analysis.failures).toEqual(plan.preparedFailures);
+    expect(published.nodes.find(node => node.filePath === 'src/a.ts').summary).toBe('Exports 2');
+    expect(published.nodes.some(node => node.filePath === 'app/models/ghost.rb')).toBe(false);
+    expect(published.edges).toContainEqual(expect.objectContaining({
+      source: 'file:app/controllers/client.rb', target: 'file:app/models/account.rb', type: 'imports',
+    }));
+    expect(published.edges.some(edge => edge.target === 'file:app/models/ghost.rb')).toBe(false);
+    expect(JSON.parse(readFileSync(join(root, '.ua', 'fingerprints.json'), 'utf8')).files)
+      .not.toHaveProperty('app/models/ghost.rb');
+    const retry = prepare(root, head);
+    expect(retry.plan.filesToReanalyze).toEqual(['app/models/ghost.rb']);
+    expect(retry.plan.filesToAnalyze).toEqual([]);
+    expect(retry.plan.preparedFailures).toEqual(plan.preparedFailures);
+  });
+
   it('publishes a failed file as pending and retries it at the same commit', () => {
     const f = symbolFixture(2);
     writeProjectFile(f.root, 'src/a.ts', f.source([...f.names, 'added']));
