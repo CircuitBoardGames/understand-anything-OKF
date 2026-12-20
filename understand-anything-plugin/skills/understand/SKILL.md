@@ -163,6 +163,8 @@ Determine whether to run a full analysis or incremental update.
     - These patterns take highest priority — they are applied on top of default patterns and `.understandignore` rules. Use `!` prefix to force-include files that would otherwise be excluded.
     - Incremental preparation re-scans the current inventory, so newly supplied exclusions take effect immediately and remove any previously analyzed files they now cover.
 
+ 3.8. **Analysis configuration:** Write `$UA_DIR/intermediate/analysis-config.json` before preparation or batching. Record the effective `outputLanguage`, `exclude` patterns, `review` setting, full/incremental mode, and any model or analysis options actually supplied to file analyzers. Use resolved values, not placeholders. Keep the same configuration throughout this run. The helpers bind resumable batches to this configuration, current source, scan metadata, prompt/helper versions, and compiled core. Changing any of those inputs invalidates completed work for reuse.
+
 4. **Check for subdomain knowledge graphs to merge:**
    List all `*knowledge-graph*.json` files in `$UA_DIR/` **excluding** `knowledge-graph.json` itself (e.g. `frontend-knowledge-graph.json`, `backend-knowledge-graph.json`). If any subdomain graphs exist, run the merge script bundled with this skill (located next to this SKILL.md file — use the skill directory path, not the project root):
    ```bash
@@ -172,14 +174,14 @@ Determine whether to run a full analysis or incremental update.
 
 5. Check if `$UA_DIR/knowledge-graph.json` exists. If it does, read it.
 6. Check if `$UA_DIR/meta.json` exists. If it does, read its `gitCommitHash` and store it as `$LAST_COMMIT_HASH`.
-   Read `analysisPolicy` from `$UA_DIR/fingerprints.json` when it exists. A missing policy or a value other than `raw-bytes-v2` requires a full rebuild, including when HEAD is unchanged.
+   Read `analysisPolicy` from `$UA_DIR/fingerprints.json` when it exists. A missing policy or a value other than `raw-bytes-v3` requires a full rebuild, including when HEAD is unchanged.
 7. **Decision logic:**
 
    | Condition | Action |
    |---|---|
    | `--full` flag in `$ARGUMENTS` | Full analysis (all phases) |
    | No existing graph or meta | Full analysis (all phases) |
-   | Fingerprint `analysisPolicy` is missing or differs from `raw-bytes-v2` | Full analysis (all phases), rebuilding the semantic baseline before any incremental update or review |
+   | Fingerprint `analysisPolicy` is missing or differs from `raw-bytes-v3` | Full analysis (all phases), rebuilding the semantic baseline before any incremental update or review |
    | Existing graph + explicit `--exclude` | Run deterministic incremental preparation even when the commit hash is unchanged, so the new inventory rules take effect immediately |
    | Existing graph with `analysis.status: partial` | Run deterministic incremental preparation even when HEAD is unchanged. Retry pending files and phases; honor `rerunReview` as an explicit review request. |
    | `--review` flag + existing graph + unchanged commit hash | Skip to Phase 6 (review-only — reuse existing assembled graph) |
@@ -192,7 +194,8 @@ Determine whether to run a full analysis or incremental update.
    ```bash
    node "<SKILL_DIR>/prepare-incremental.mjs" \
      "$PROJECT_ROOT" \
-     "$LAST_COMMIT_HASH"
+     "$LAST_COMMIT_HASH" \
+     --analysis-config "$UA_DIR/intermediate/analysis-config.json"
    ```
 
    With explicit exclusions:
@@ -200,7 +203,8 @@ Determine whether to run a full analysis or incremental update.
    node "<SKILL_DIR>/prepare-incremental.mjs" \
      "$PROJECT_ROOT" \
      "$LAST_COMMIT_HASH" \
-     --exclude "$EXCLUDE_PATTERNS"
+     --exclude "$EXCLUDE_PATTERNS" \
+     --analysis-config "$UA_DIR/intermediate/analysis-config.json"
    ```
 
    The helper uses parameterized `git diff --name-status -z`, performs a fresh deterministic scan with the current `.understandignore` / `--exclude` rules, compares structural fingerprints, selectively refreshes imports, and atomically writes:
@@ -310,7 +314,8 @@ Report: `[Phase 1.5/7] Computing semantic batches...`
 
 For a full analysis, run the bundled batching script:
 ```bash
-node "<SKILL_DIR>/compute-batches.mjs" "$PROJECT_ROOT"
+node "<SKILL_DIR>/compute-batches.mjs" "$PROJECT_ROOT" \
+  --analysis-config="$UA_DIR/intermediate/analysis-config.json"
 ```
 
 For `PARTIAL_UPDATE` or `ARCHITECTURE_UPDATE`, inspect `filesToAnalyze` from the prepared plan. This dispatch list excludes this run's prepared parser failures; `filesToReanalyze` remains the full coverage and symbol-validation inventory. Read `preparedFailures` and include them in the run summary. Do not dispatch those failed files or emit their nodes; a new preparation retries their parser against the current source.
@@ -322,7 +327,8 @@ Recovery also schedules source files whose semantic edges previously targeted a 
 
   ```bash
   node "<SKILL_DIR>/compute-batches.mjs" "$PROJECT_ROOT" \
-    --changed-files="$UA_DIR/intermediate/changed-files.json"
+    --changed-files="$UA_DIR/intermediate/changed-files.json" \
+    --analysis-config="$UA_DIR/intermediate/analysis-config.json"
   ```
 
 Both forms read the freshly reconciled `$UA_DIR/intermediate/scan-result.json` and write `$UA_DIR/intermediate/batches.json`.
@@ -334,6 +340,8 @@ node "<SKILL_DIR>/prepare-structure.mjs" "$PROJECT_ROOT"
 ```
 
 The helper uses a bounded pool of reusable workers and the shared content/version cache. It writes `structure-<batchIndex>.json` and `analysis-schedule.json` under `intermediate/`. Read the schedule and dispatch in its order, which places batches with larger measured input payloads first. Keep at most five file-analyzer tasks active and respect the host's model concurrency and token limits. A non-zero helper exit stops this phase. Preserve and report per-file extraction outcomes in the prepared evidence.
+
+For full and incremental resumptions, `analysis-schedule.json.batches` contains only pending batches; `completedBatches` contains verified completion receipts. Dispatch only the pending schedule, preserving original batch indices and all accepted output parts. Do not erase intermediate files or rerun completed batches. Input or receipt validation failures stop the run; never infer completion from a filename alone. The published graph, fingerprints, and metadata remain unchanged until all required receipts and publication checks succeed.
 
 Capture stderr. Append any line starting with `Warning:` to `$PHASE_WARNINGS` for the final report.
 
@@ -360,7 +368,7 @@ For each batch, dispatch a subagent using the `file-analyzer` agent definition (
 
 Dispatch prompt template (fill in batch-specific values from `batches.json[i]`):
 
-Include the `Full analysis completion` line only for full-analysis dispatches. Omit it from incremental and symbol-retry prompts; explicitly identify those dispatches as incremental so the analyzer uses per-file failures and symbol validation.
+Include the `Full analysis completion` line only for full-analysis dispatches. For incremental and symbol-retry prompts, replace it with `Incremental completion: run node "<SKILL_DIR>/complete-incremental-batch.mjs" "$PROJECT_ROOT" <batchIndex> <partCount> [failures.json] after materialization; report success only after the receipt command succeeds.` Explicitly identify those dispatches as incremental.
 
 > Analyze these files and produce GraphNode and GraphEdge objects.
 > Project root: `$PROJECT_ROOT`
@@ -381,6 +389,8 @@ Include the `Full analysis completion` line only for full-analysis dispatches. O
 > ```json
 > <neighborMap JSON from batches.json[i].neighborMap>
 > ```
+>
+> Outgoing semantic candidates: `<batches.json[i].semanticContext>`. These are surviving target identities from previous relationships of the changed files, not current edges. Read the changed source and emit a relationship only when current content supports it. Do not copy historical summaries, relation types, or deleted relationships into the output.
 >
 > Files to analyze in this batch (every entry MUST be passed through to `batchFiles` with all four fields — `path`, `language`, `sizeLines`, `fileCategory`):
 > 1. `<path>` (<sizeLines> lines, language: `<language>`, fileCategory: `<fileCategory>`)
@@ -419,9 +429,9 @@ Include the script's warnings in `$PHASE_WARNINGS` for the reviewer.
 
 `prepare-incremental.mjs` has already refreshed the complete file inventory and `importMap`, written the exact analyzer list, and pruned changed/deleted paths from the old graph into `batch-existing.json`.
 
-1. If `filesToAnalyze` is non-empty, dispatch file-analyzer only for the batches from the incremental `batches.json`, using the prompt template with the `Full analysis completion` line omitted. Label the dispatch incremental. Include `previousSymbols`: the function/class/method node checklist for those files from `incremental-symbol-baseline.json` (IDs, names, types, paths, line ranges, and class containment). Existing symbols that still exist must survive significance filtering; regenerate their semantics from current source. Never add `deletedFiles`, `ignoredFiles`, or `generatedArtifactFiles` to a prompt.
+1. If `filesToAnalyze` is non-empty, dispatch file-analyzer only for pending batches from `analysis-schedule.json`, using the incremental completion line. Include each batch's `semanticContext` and `previousSymbols`: the function/class/method node checklist for those files from `incremental-symbol-baseline.json` (IDs, names, types, paths, line ranges, and class containment). Existing symbols that still exist must survive significance filtering; regenerate their semantics from current source. Never add `deletedFiles`, `ignoredFiles`, or `generatedArtifactFiles` to a prompt.
 2. If `filesToReanalyze` is empty, dispatch no agent and create no new batch file.
-   After one retry, record each unresolved file with `node "<SKILL_DIR>/record-incremental-failure.mjs" "$PROJECT_ROOT" file-analysis "<actual failure reason>" "<filePath>"` (use `structure` or `call-graph` for extraction failures). Remove that file's nodes and incident edges from current batch outputs, retaining successful files. These records belong to the prepared run. Do not call `complete-batch.mjs` for incremental batches.
+   After one retry, remove unresolved files' nodes and incident edges while retaining successful files. Write each batch's actual failures, including materialization failures, to `semantic-failures-<batchIndex>.json` with `stage`, `filePath`, and `message`. Use `structure` or `call-graph` for extraction failures. Run `complete-incremental-batch.mjs <projectRoot> <batchIndex> <partCount> [failures.json]` for every batch, including partCount `0` when all files failed and no output remains. Parallel analyzers must not edit the shared `incremental-failures.json`; validated receipts merge their failures while preserving prepared and phase failures. Do not call the full-only `complete-batch.mjs` for incremental batches. Any later change to an output part requires a new completion receipt before merge or finalization.
 3. Run the merge script in both cases:
 
    ```bash
@@ -440,7 +450,7 @@ Candidate endpoints use the current analysis's node and ownership descriptors be
 
 The strict parser emits versioned, scoped symbol evidence with separate declaration-coverage gaps and runtime effects. Each entry records its kind, scope, name, source location, and reason. File, named-class, local, and unknown scopes are distinct; local scopes never act as wildcard uncertainty. Unknown names are explicit; a known declaration or installer on `B` cannot preserve a missing `A` symbol. Static keys retain their exact names, including the distinction between Ruby readers and writers. Dynamic keys, unresolved receiver bindings, installer aliases, and arbitrary evaluation only block identities compatible with that uncertainty. The report includes the matching evidence for investigation.
 
-Source identity is `(file path, symbol kind, owner, name)`. Same-line functions/methods use AST scope instead of inferred line containment. Shadowed/reassigned receiver names are unconfirmed; ordinary reads, strings, and parameters are not declarations. If an old ID is reused for a different current identity, repair must supply distinct descriptors. Unsupported parsing or declaration coverage, empty extraction, ambiguous identities, and stale evidence formats remain blocking. Declaration ownership, reference bindings, and expression value regions all use one lexical scope index.
+Source identity is `(file path, symbol kind, owner, name)`. Same-line functions/methods use AST scope instead of inferred line containment. Shadowed/reassigned receiver names are unconfirmed; ordinary reads, strings, and parameters are not declarations. If an old ID is reused for a different current identity, repair must supply distinct descriptors. Unsupported parsing or declaration coverage, unverified empty extraction, ambiguous identities, and stale evidence formats remain blocking. A successfully parsed Kotlin file with recognized coverage and no compatible uncertainty may prove deletion of its last declaration. Declaration ownership, reference bindings, and expression value regions all use one lexical scope index.
 
 The decision rules, limits, and cross-product test matrix are documented in `docs/incremental/symbol-loss-validation.md` in the repository. This validation uses structural source identities and recognized declaration/installer syntax; it does not execute programs or perform whole-program metaprogramming/type analysis.
 
@@ -452,11 +462,13 @@ When the report has `unresolvedFiles`, prepare exactly one repair:
 node "<SKILL_DIR>/prepare-symbol-retry.mjs" "$PROJECT_ROOT"
 ```
 
-This helper revalidates the candidate, records attempt 1/1 for the base/head commits, removes the affected files' new nodes and outgoing edges, clears old numeric batch shards, and preserves other merged results in `batch-0.json`. It prepares fresh `structure-<batchIndex>.json` files and `analysis-schedule.json` from the retry manifest, bound to the current run ID and manifest digest. Current inbound edges from other files remain candidates until merge reconciles their targets against the replacement nodes; candidates with missing targets are dropped. Dispatch only `batches[]` from `incremental-symbol-retry.json`, using each batch's `files`, `batchIndex`, `batchImportData`, `neighborMap`, `previousSymbols`, and `missingSymbols`. Use the file-analyzer prompt with the `Full analysis completion` line omitted and label the dispatch incremental symbol retry. Keep the normal output names. The repair must reanalyze each affected file completely, not just append missing nodes. Then rerun merge. Do not rerun prepare to obtain another retry; the attempt remains used for those commits.
+Read the new `incremental-symbol-retry.json` manifest together with its pending `analysis-schedule.json` entries.
 
-If repair preparation fails, stop and retain diagnostics. If the repair dispatch or second symbol check still cannot account for a file, record that file with `record-incremental-failure.mjs`, including the unresolved IDs and reason. Remove all of that file's nodes and incident edges from the current batches, then merge the retained successful results. The published analysis report marks the omitted file as pending; it receives no analyzed fingerprint. Never concatenate old nodes or old semantic edges into the candidate to satisfy the gate. Other merge failures without eligible unresolved files stop immediately. On success, continue to the applicable architecture/tour phases.
+This helper revalidates the candidate, records attempt 1/1 for the base/head commits, removes the affected files' new nodes and outgoing edges, clears old numeric batch shards, and preserves other merged results in `batch-0.json`. It prepares fresh `structure-<batchIndex>.json` files and `analysis-schedule.json` from the retry manifest, bound to the current run ID and manifest digest. Current inbound edges from other files remain candidates until merge reconciles their targets against the replacement nodes; candidates with missing targets are dropped. Dispatch only pending retry batches, using each batch's `files`, `batchIndex`, `batchImportData`, `neighborMap`, `semanticContext`, `previousSymbols`, and `missingSymbols`. Use the incremental completion line and label the dispatch incremental symbol retry. Keep the normal output names. The repair must reanalyze each affected file completely, not just append missing nodes. Record a new completion receipt for every repaired batch, then rerun merge. Do not rerun prepare to obtain another retry; the attempt remains used for those commits.
 
-Parser limitation: automatic deletion requires both a deterministic parser and a declaration-coverage adapter. Current adapters cover JavaScript/JSX, TypeScript/TSX, Ruby, Python, Go, Rust, and C++; other grammars remain conservative even if parsing succeeds. Languages without a deterministic structural parser (including `.sh`, `.ps1`, and `.bat`) cannot have missing symbols automatically confirmed as deleted. Such omissions remain `unknown`, even for genuine deletions. After the bounded retry, the affected file can be recorded as failed and omitted from the partial graph. Supplemental LLM source inspection and regex guesses are not deletion evidence. Callables without explicit class containment require source identity verification even when their IDs/names stay unchanged and neither graph emits class nodes; unsupported or unextractable callables cannot be accepted as completed analysis. Dots in an opaque ID are not ownership evidence. Stable explicit class ownership can establish preservation without parsing. Identical current descriptors within one HEAD may preserve repair references; this does not waive verification of the previous published symbols across revisions.
+If repair preparation fails, stop and retain diagnostics. If the repair dispatch or second symbol check still cannot account for a file, add its unresolved IDs and actual reason to its batch's failure list, remove its nodes and incident edges, and renew the batch's incremental completion receipt before merging retained successful results. The published analysis report marks the omitted file as pending; it receives no analyzed fingerprint. Never concatenate old nodes or old semantic edges into the candidate to satisfy the gate. Other merge failures without eligible unresolved files stop immediately. On success, continue to the applicable architecture/tour phases.
+
+Parser limitation: automatic deletion requires both a deterministic parser and a declaration-coverage adapter. Current adapters cover JavaScript/JSX, TypeScript/TSX, Ruby, Python, Go, Rust, C++, and Kotlin; other grammars remain conservative even if parsing succeeds. Languages without a deterministic structural parser (including `.sh`, `.ps1`, and `.bat`) cannot have missing symbols automatically confirmed as deleted. Such omissions remain `unknown`, even for genuine deletions. After the bounded retry, the affected file can be recorded as failed and omitted from the partial graph. Supplemental LLM source inspection and regex guesses are not deletion evidence. Callables without explicit class containment require source identity verification even when their IDs/names stay unchanged and neither graph emits class nodes; unsupported or unextractable callables cannot be accepted as completed analysis. Dots in an opaque ID are not ownership evidence. Stable explicit class ownership can establish preservation without parsing. Identical current descriptors within one HEAD may preserve repair references; this does not waive verification of the previous published symbols across revisions.
 
 ---
 

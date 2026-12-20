@@ -59,4 +59,15 @@ describe('incremental execution contract', () => {
     expect(analyzer).toContain('check the complete `previousSymbols` checklist');
     expect(analyzer).toContain('explicitly report an error with its ID/name');
   });
+
+  it.each([skill, hook])('binds resumable analysis to configuration and verified receipts', content => {
+    expect(content).toContain('analysis-config.json');
+    expect(content).toContain('--analysis-config');
+    expect(content).toContain('analysis-schedule.json');
+    expect(content).toContain('completedBatches');
+    expect(content).toContain('complete-incremental-batch.mjs');
+    expect(content).toContain('semantic-failures-<batchIndex>.json');
+    expect(content).toContain('semanticContext');
+    expect(content).toContain('raw-bytes-v3');
+  });
 });
