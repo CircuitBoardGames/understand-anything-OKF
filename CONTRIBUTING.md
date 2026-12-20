@@ -87,14 +87,21 @@ analysis scenarios are registered by module-specific test entry points from
 repositories and cleanup hooks; every scenario runs once. Keep independently
 scheduled modules separate when adding integration coverage.
 
+`tests/integration-sequencer.mjs` schedules the measured long-running integration
+modules first, including the short files that register shared scenarios. The
+scanner CLI and source-snapshot validation call the same `scanProject` function;
+in-process verification rescans the current filesystem on every call.
+
 Publication, checkpoint, and Ruby incremental tests use
 `tests/helpers/process.mjs` to bound each synchronous child process to 30 seconds.
 A timeout raises an error immediately, including when a test expects the command
 to reject its input. These tests retain real Git repositories, parsers,
 subprocesses, durable writes, and publication assertions.
 
-CI gives the root test step 10 minutes and each platform job 20 minutes. It saves
-the JSON test results as `skill-test-results-<platform>` artifacts for seven days.
+CI partitions root tests into two disjoint Vitest shards on each platform. Lint,
+core tests, browser validation, and Python tests run once per platform. Each root
+test step has 10 minutes and each job has 20 minutes. CI saves the JSON test
+results as `skill-test-results-<platform>-<shard>` artifacts for seven days.
 The root test step uses Node's
 [module compile cache](https://nodejs.org/download/release/v22.23.3/docs/api/module.html#module-compile-cache)
 under `.private/validation/compile-cache` within that job. This cache stores

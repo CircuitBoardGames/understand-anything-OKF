@@ -862,6 +862,9 @@ export const symbolPublicationTests = () => describe('incremental symbol publica
       && edge.target === replacements[1].id && edge.weight === 0.7)).toBe(true);
   });
 
+});
+
+export const symbolRetryTests = () => describe('incremental symbol publication gate', () => {
   it('rejects changed analyzer inputs even when all old symbol IDs survive', () => {
     const f = symbolFixture(2);
     writeProjectFile(f.root, 'src/a.ts', f.source([...f.names, 'added']));
@@ -1478,7 +1481,7 @@ export const inboundEdgeTests = () => describe('edges from unchanged files into 
   });
 });
 
-export const preparationTests = () => describe('prepare-incremental.mjs', () => {
+export const recoveryTests = () => describe('prepare-incremental.mjs', () => {
   it.each(['namespace', 'project-reference', 'delete', 'rename', 'documentation'])('refreshes complete C# namespace metadata after a %s update', operation => {
     const { root, baseCommit } = setupRepository({
       'App/App.csproj': '<Project><ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup></Project>',
@@ -1750,6 +1753,9 @@ export const preparationTests = () => describe('prepare-incremental.mjs', () => 
     expect(JSON.parse(readFileSync(graphPath, 'utf8')).analysis.status).toBe('complete');
   });
 
+});
+
+export const preparationTests = () => describe('prepare-incremental.mjs', () => {
   it.each([undefined, 'unknown-policy'])('requires full analysis for a baseline with policy %s even at unchanged HEAD', policy => {
     const { root, baseCommit } = setupRepository({
       'src/a.ts': 'import { b } from "./b";\nexport function authorize(isAdmin: boolean) { return isAdmin && b > 0; }\n',
