@@ -266,7 +266,7 @@ async function loadTsConfigs(projectRoot, files) {
   const out = new Map();
   const byFile = new Map();
   const fileSet = new Set(files.map(file => resolve(projectRoot, file.path)));
-  const visited = new Set();
+  const parsedConfigs = new Map();
   const cache = new Map();
   const warnings = [];
   const failures = [];
@@ -299,11 +299,10 @@ async function loadTsConfigs(projectRoot, files) {
     const pending = [{ filename: resolve(projectRoot, p), raw }];
     for (let index = 0; index < pending.length; index++) {
       const entry = pending[index];
-      if (visited.has(entry.filename)) continue;
-      visited.add(entry.filename);
+      if (parsedConfigs.has(entry.filename)) continue;
       const parsed = parseTsConfigText(entry.raw ?? readFileSync(entry.filename, 'utf8'), entry.filename, cache, projectRoot);
       const { fileNames, references, ...config } = parsed;
-      if (index === 0) out.set(dirOf(p), { ...config, solution: references.length > 0 });
+      parsedConfigs.set(entry.filename, { ...config, solution: references.length > 0 });
       for (const filename of fileNames) {
         if (!fileSet.has(filename)) continue;
         const path = toPosix(relative(projectRoot, filename));
@@ -316,10 +315,11 @@ async function loadTsConfigs(projectRoot, files) {
         if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) {
           throw new Error(`Project reference escapes projectRoot: ${filename}`);
         }
-        if (visited.has(filename)) continue;
+        if (parsedConfigs.has(filename)) continue;
         pending.push({ filename });
       }
     }
+    out.set(dirOf(p), parsedConfigs.get(resolve(projectRoot, p)));
   }
   for (const configs of byFile.values()) configs.sort((first, second) => comparePaths(first.filename, second.filename));
   return { configs: out, byFile, warnings, failures };

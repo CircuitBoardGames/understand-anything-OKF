@@ -239,6 +239,23 @@ describe('extract-import-map.mjs — Rails and Zeitwerk', () => {
 });
 
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
+  it.each([false, true])('retains referenced directory aliases for JavaScript without allowJs (reverse=%s)', reverse => {
+    const source = {
+      'tsconfig.json': JSON.stringify({ files: [], references: [{ path: './web/tsconfig.json' }] }),
+      'web/tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
+      'web/main.js': "import '@/helper';",
+      'web/src/helper.js': 'export const helper = 1;',
+      'outside.js': "import '@/helper';",
+    };
+    projectRoot = setupTree(source);
+    const files = Object.keys(source).map(path => ({ path, language: path.endsWith('.json') ? 'json' : 'javascript', fileCategory: path.endsWith('.json') ? 'config' : 'code' }));
+    const result = runScript(projectRoot, { projectRoot, files: reverse ? files.reverse() : files });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['web/main.js']).toEqual(['web/src/helper.js']);
+    expect(result.output.importMap['outside.js']).toEqual([]);
+  });
+
   it.each([false, true])('resolves referenced project ownership, cycles and inherited aliases (reverse=%s)', reverse => {
     const source = {
       'tsconfig.json': JSON.stringify({ files: [], references: [{ path: './configs/app.json' }, { path: './tools' }] }),
