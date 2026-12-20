@@ -7,6 +7,7 @@ import {
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveUaDir } from '../../packages/core/dist/index.js';
+import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
 import { fileDigest, readBatchOutput, readJson, verifySourceSnapshot } from './full-analysis-contract.mjs';
 
 const skillDir = dirname(fileURLToPath(import.meta.url));
@@ -104,8 +105,10 @@ export function captureAnalysisIdentity(projectRoot, scan, configuration = {}, c
   const root = realpathSync(projectRoot);
   const headCommit = currentCommit(root);
   if (verify) verifySourceSnapshot(root, scan, headCommit, { readOnly });
+  const runtime = new AnalysisRuntime(root);
+  const parserRevisions = [...new Set(scan.files.map(file => runtime.revision(file)))].sort();
   return stableDigest({ version: 1, projectRoot: root, headCommit, scan, configuration, context,
-    controls: controlIdentity(root, scan), implementation: implementationIdentity() });
+    parserRevisions, controls: controlIdentity(root, scan), implementation: implementationIdentity() });
 }
 
 export function readAnalysisRun(projectRoot) {

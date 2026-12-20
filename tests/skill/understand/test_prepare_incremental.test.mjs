@@ -553,6 +553,7 @@ describe('durable incremental batch checkpoints', () => {
       cpSync(join(plugin, directory), join(installation, directory), { recursive: true });
     }
     cpSync(join(plugin, 'package.json'), join(installation, 'package.json'));
+    cpSync(join(plugin, 'packages/core/package.json'), join(installation, 'packages/core/package.json'));
     for (const directory of ['', 'packages/core']) {
       symlinkSync(join(plugin, directory, 'node_modules'), join(installation, directory, 'node_modules'), 'junction');
     }
