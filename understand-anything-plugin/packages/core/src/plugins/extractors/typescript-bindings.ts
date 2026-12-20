@@ -32,7 +32,7 @@ export function createTypeScriptBindings(root: Node) {
       if (name) inherited.bindings.set(name.text, {});
     }
     const functionScope = FUNCTIONS.has(node.type);
-    const scope = node !== root && (functionScope || ["statement_block", "catch_clause", "for_statement", "for_in_statement"].includes(node.type))
+    const scope = node !== root && (functionScope || ["statement_block", "switch_body", "catch_clause", "for_statement", "for_in_statement"].includes(node.type))
       ? { parent: inherited, functionScope, bindings: new Map<string, Binding>() } : inherited;
     scopes.set(node.id, scope);
     if (functionScope) {
@@ -41,6 +41,14 @@ export function createTypeScriptBindings(root: Node) {
       if (name && ["function_expression", "generator_function"].includes(node.type)) scope.bindings.set(name.text, {});
     }
     if (node.type === "catch_clause") for (const name of bindingNames(node.childForFieldName("parameter"))) scope.bindings.set(name, {});
+    if (node.type === "for_in_statement") {
+      const kind = node.childForFieldName("kind");
+      if (kind) {
+        let target = scope;
+        if (kind.text === "var") while (!target.functionScope && target.parent) target = target.parent;
+        for (const name of bindingNames(node.childForFieldName("left"))) target.bindings.set(name, {});
+      }
+    }
     if (node.type === "variable_declarator") {
       let target = scope;
       if (node.parent?.type === "variable_declaration") while (!target.functionScope && target.parent) target = target.parent;

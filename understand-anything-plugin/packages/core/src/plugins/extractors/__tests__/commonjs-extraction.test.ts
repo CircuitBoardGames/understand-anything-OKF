@@ -26,6 +26,22 @@ require('./real'); exports.real = 1;`);
     expect(analysis.exports.map(exported => exported.name)).toEqual(["real"]);
   });
 
+  it.each([
+    "for (const require of loaders) require('./fake'); require('./real');",
+    "for (let { require, exports, module } of loaders) { require('./fake'); exports.fake = 1; module.exports = fake; } require('./real');",
+    "switch (value) { case 1: let require = loader; require('./fake'); break; } require('./real');",
+    "switch (value) { case 1: const exports = {}; const module = {}; exports.fake = 1; module.exports = fake; } require('./real');",
+  ])("keeps loop and switch lexical bindings local: %s", source => {
+    const analysis = plugin.analyzeFile("index.js", source);
+    expect(analysis.imports.map(imported => imported.source)).toEqual(["./real"]);
+    expect(analysis.exports).toEqual([]);
+  });
+
+  it("hoists var loop bindings without inventing a binding for an assignment target", () => {
+    expect(plugin.analyzeFile("index.js", "for (var require of loaders) {} require('./fake');").imports).toEqual([]);
+    expect(plugin.analyzeFile("index.js", "for (require of loaders) {} require('./real');").imports.map(imported => imported.source)).toEqual(["./real"]);
+  });
+
   it("extracts controller dependencies and exported handlers with stable function identities", () => {
     const source = `const prisma = require('../db');
 const { ApiError, wrap: handler, optional = null, ...rest } = require('../utils/errors');
