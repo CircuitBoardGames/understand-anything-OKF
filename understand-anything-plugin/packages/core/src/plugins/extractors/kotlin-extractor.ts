@@ -1,6 +1,7 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
 import { findChild, findChildren } from "./base-extractor.js";
+import { KOTLIN_CLASS_NODES, kotlinDeclarationName, kotlinIdentifier } from "./kotlin-ast.js";
 
 /**
  * Extract the visibility keyword text (e.g., "public", "private") from a
@@ -38,11 +39,7 @@ function isExported(declNode: TreeSitterNode): boolean {
  * — all carry the name as the first `identifier` child after the keyword.
  */
 function extractDeclarationName(declNode: TreeSitterNode): string | null {
-  for (let i = 0; i < declNode.childCount; i++) {
-    const child = declNode.child(i);
-    if (child && child.type === "identifier") return child.text;
-  }
-  return null;
+  return kotlinDeclarationName(declNode);
 }
 
 /**
@@ -124,12 +121,6 @@ function collectClassBody(
       if (name && isExported(member)) {
         exports.push({ name, lineNumber: member.startPosition.row + 1 });
       }
-    } else if (member.type === "object_declaration") {
-      // Nested companion-object / object members are surfaced as a single
-      // synthetic property pointing at the inner object's name — enough for
-      // the graph builder to keep the relationship without exploding scope.
-      const name = extractDeclarationName(member);
-      if (name) properties.push(name);
     }
   }
 }
@@ -142,7 +133,7 @@ function extractPropertyName(propNode: TreeSitterNode): string | null {
   const varDecl = findChild(propNode, "variable_declaration");
   if (!varDecl) return null;
   const id = findChild(varDecl, "identifier");
-  return id ? id.text : null;
+  return kotlinIdentifier(id);
 }
 
 /**
@@ -209,7 +200,10 @@ export class KotlinExtractor implements LanguageExtractor {
         current = current.namedChild(current.namedChildCount - 1);
       }
       if (annotations.length < 2 || !current) continue;
-      if (!/^(?:[a-z]+\s+)+fun\b/.test(current.text)) continue;
+      const [modifier, keyword, invocation] = current.namedChildren;
+      if (current.type !== "infix_expression" || modifier?.type !== "identifier"
+        || !["private", "public", "internal", "protected", "inline", "infix", "tailrec", "external", "suspend", "operator"].includes(modifier.text)
+        || keyword?.type !== "identifier" || keyword.text !== "fun" || invocation?.type !== "call_expression") continue;
       for (const annotation of annotations.slice(1)) {
         spans.push([annotation.startIndex, annotation.endIndex]);
       }
@@ -324,9 +318,11 @@ export class KotlinExtractor implements LanguageExtractor {
     classes: StructuralAnalysis["classes"],
     functions: StructuralAnalysis["functions"],
     exports: StructuralAnalysis["exports"],
+    enclosingName = "",
   ): void {
-    const name = extractDeclarationName(declNode);
-    if (!name) return;
+    const declaredName = extractDeclarationName(declNode);
+    if (!declaredName) return;
+    const name = enclosingName ? `${enclosingName}.${declaredName}` : declaredName;
 
     const properties: string[] = [];
     const methods: string[] = [];
@@ -351,6 +347,9 @@ export class KotlinExtractor implements LanguageExtractor {
     if (isExported(declNode)) {
       exports.push({ name, lineNumber: declNode.startPosition.row + 1 });
     }
+    for (const member of body?.namedChildren ?? []) {
+      if (KOTLIN_CLASS_NODES.has(member.type)) this.extractClassDeclaration(member, classes, functions, exports, name);
+    }
   }
 
   private extractObjectDeclaration(
@@ -359,27 +358,7 @@ export class KotlinExtractor implements LanguageExtractor {
     functions: StructuralAnalysis["functions"],
     exports: StructuralAnalysis["exports"],
   ): void {
-    const name = extractDeclarationName(declNode);
-    if (!name) return;
-
-    const properties: string[] = [];
-    const methods: string[] = [];
-
-    const body = findChild(declNode, "class_body");
-    if (body) {
-      collectClassBody(body, methods, properties, functions, exports);
-    }
-
-    classes.push({
-      name,
-      lineRange: [declNode.startPosition.row + 1, declNode.endPosition.row + 1],
-      methods,
-      properties,
-    });
-
-    if (isExported(declNode)) {
-      exports.push({ name, lineNumber: declNode.startPosition.row + 1 });
-    }
+    this.extractClassDeclaration(declNode, classes, functions, exports);
   }
 
   /**

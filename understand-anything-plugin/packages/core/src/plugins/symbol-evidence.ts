@@ -1,5 +1,6 @@
 import type { StructuralAnalysis } from "../types.js";
 import { COVERAGE_LANGUAGES, declarationGap } from "./symbol-coverage.js";
+import { collectKotlinSymbolEvidence } from "./kotlin-symbol-evidence.js";
 import type { TreeSitterNode as Node } from "./extractors/types.js";
 import { collectValueFunctions } from "./extractors/typescript-values.js";
 import { classExpression, declarationKey, declarationName, identifier, literal, unescaped, unwrap } from "./symbol-ast.js";
@@ -48,6 +49,7 @@ function member(node: Node | null): { object: Node | null; name: string | null }
 
 /** One AST walk emits scoped possibilities, never file-wide text matches. */
 export function collectSymbolEvidence(root: Node, structure: StructuralAnalysis, language: string): SymbolEvidence {
+  if (language === "kotlin") return collectKotlinSymbolEvidence(root, structure);
   const effects: SymbolEvidenceEntry[] = [];
   const isJS = ["javascript", "typescript", "tsx"].includes(language);
   const valueFunctions = isJS ? collectValueFunctions(root) : new Map();
