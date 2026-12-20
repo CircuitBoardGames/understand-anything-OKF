@@ -281,6 +281,7 @@ Pass these parameters in the dispatch prompt:
 > Scan this project directory to discover all project files (including non-code files like configs, docs, infrastructure), detect languages and frameworks.
 > Project root: `$PROJECT_ROOT`
 > Write output to: `$UA_DIR/intermediate/scan-result.json`
+> Use `assemble-scan-result.mjs` to combine the complete deterministic inventory, import-extraction output, and narrative metadata. Do not write the inventory alone as the final scan result or fill missing import-map keys manually.
 >
 > Exclude patterns (from --exclude CLI flag; pass to scan-project.mjs via --exclude): $EXCLUDE_PATTERNS
 
@@ -290,6 +291,8 @@ After the subagent completes, read `$UA_DIR/intermediate/scan-result.json` to ge
 - File list with line counts and `fileCategory` per file (`code`, `config`, `docs`, `infra`, `data`, `script`, `markup`)
 - Complexity estimate
 - Import map (`importMap`): pre-resolved project-internal imports per file (non-code files have empty arrays)
+
+Require the deterministic assembler to have succeeded. A complete `importMap` has exactly one entry per scanned file and only scanned internal target paths. Missing, incomplete, or malformed maps stop batching; rerun extraction and assembly rather than continuing with empty topology. Preserve any project-qualified namespace metadata separately from concrete file imports.
 
 Store `importMap` in memory as `$IMPORT_MAP` for use in Phase 2 batch construction.
 Store the file list as `$FILE_LIST` with `fileCategory` metadata for use in Phase 2 batch construction.
