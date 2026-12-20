@@ -454,7 +454,7 @@ The helper produces complete GraphFragment files in this format:
 - `complexity` (string) -- one of: `simple`, `moderate`, `complex`
 
 **Conditionally required fields:**
-- `filePath` (string) -- REQUIRED for file-level nodes (file, config, document, service, pipeline, schema, resource), optional for sub-file nodes
+- `filePath` (string) -- REQUIRED for every node, including sub-file functions, classes, tables, endpoints, and resources; must identify a successfully analyzed file in this batch
 - `lineRange` ([number, number]) -- include for `function` and `class` nodes, sourced directly from script output
 
 **Optional fields:**

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createIgnoreFilter, resolveUaDir } from '../../packages/core/dist/index.js';
 import { AnalysisReportSchema, AnalysisFailureSchema } from '../../packages/core/dist/schema.js';
 import { assertScanResult } from './scan-result-contract.mjs';
+import { assertSourceAttribution } from './analysis-node-contract.mjs';
 
 const wholeFileTypes = new Set(['file', 'config', 'document', 'service', 'pipeline', 'schema', 'resource', 'table', 'endpoint']);
 export const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -35,6 +36,7 @@ function assertSamePaths(expected, actual, label) {
 
 export function assertFileCoverage(nodes, expected, label) {
   if (!Array.isArray(nodes)) throw new Error(`${label}: nodes must be an array`);
+  assertSourceAttribution(nodes, expected, label);
   const covered = nodes.filter(node => wholeFileTypes.has(node?.type)
     && typeof node.filePath === 'string' && node.id === `${node.type}:${node.filePath}`).map(node => node.filePath);
   assertSamePaths(expected, covered, `${label}: whole-file coverage`);

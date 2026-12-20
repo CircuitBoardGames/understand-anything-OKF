@@ -41,13 +41,13 @@ const merge = root => {
   return result;
 };
 
-function fixture() {
+function fixture({ aSource = 'export const a = 1;\n' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ua-full-contract-'));
   roots.push(root);
   const ua = join(root, '.ua');
   const inter = join(ua, 'intermediate');
   mkdirSync(inter, { recursive: true });
-  writeFileSync(join(root, 'a.ts'), 'export const a = 1;\n');
+  writeFileSync(join(root, 'a.ts'), aSource);
   writeFileSync(join(root, 'b.ts'), 'export const b = 2;\n');
   const result = run('scan-project.mjs', root, join(inter, 'scan-result.json'), '--exclude-analysis-data');
   expect(result.status, result.stderr).toBe(0);
@@ -103,6 +103,54 @@ function failSecondBatch(f) {
 }
 
 describe('full analysis publication contract', () => {
+  it.each(['b.ts', undefined])('rejects failed-file placeholders with filePath %s before full publication', filePath => {
+    const fixtureData = fixture();
+    failSecondBatch(fixtureData);
+    fixtureData.graph.nodes.push({ id: 'function:b.ts:b', type: 'function', name: 'b', filePath,
+      summary: 'No summary available', tags: ['untagged'], complexity: 'moderate' });
+    save(join(fixtureData.inter, 'assembled-graph.json'), fixtureData.graph);
+    const expected = filePath ? 'outside completed files' : 'requires filePath';
+    expect(run('validate-full-analysis.mjs', fixtureData.root, join(fixtureData.inter, 'assembled-graph.json')).stderr).toContain(expected);
+    expect(run('validate-review.mjs', fixtureData.root, 'full').stderr).toContain(expected);
+    expect(expectUnpublished(fixtureData).stderr).toContain(expected);
+  });
+
+  it.each(['b.ts', undefined])('rejects failed-file placeholders with filePath %s during published review', filePath => {
+    const fixtureData = fixture();
+    failSecondBatch(fixtureData);
+    const published = run('finalize-full.mjs', fixtureData.root);
+    expect(published.status, published.stderr).toBe(0);
+    const previous = readFileSync(join(fixtureData.ua, 'knowledge-graph.json'), 'utf8');
+    const reviewed = JSON.parse(previous);
+    reviewed.nodes.push({ id: 'function:b.ts:b', type: 'function', name: 'b', filePath,
+      summary: 'No summary available', tags: ['untagged'], complexity: 'moderate' });
+    save(join(fixtureData.inter, 'assembled-graph.json'), reviewed);
+    const expected = filePath ? 'outside completed files' : 'requires filePath';
+    expect(run('validate-review.mjs', fixtureData.root, 'published').stderr).toContain(expected);
+    expect(run('finalize-review.mjs', fixtureData.root).stderr).toContain(expected);
+    expect(readFileSync(join(fixtureData.ua, 'knowledge-graph.json'), 'utf8')).toBe(previous);
+  });
+
+  it('carries verified failure coverage to the reviewer and permits grounded completed-file recovery', () => {
+    const fixtureData = fixture({ aSource: 'export function a() { return 1; }\n' });
+    failSecondBatch(fixtureData);
+    const validated = run('validate-full-analysis.mjs', fixtureData.root);
+    expect(validated.status, validated.stderr).toBe(0);
+    expect(read(join(fixtureData.inter, 'analysis-failures.json'))).toEqual({
+      runId: 'analysis-run', failedFiles: ['b.ts'], completedFiles: ['a.ts'],
+      failures: [{ stage: 'file-analysis', filePath: 'b.ts', message: 'Agent failed after two attempts' }],
+    });
+    fixtureData.graph.nodes.push({ id: 'function:a.ts:a', type: 'function', name: 'a', filePath: 'a.ts',
+      summary: 'Returns one', tags: ['function'], complexity: 'simple' });
+    save(join(fixtureData.inter, 'assembled-graph.json'), fixtureData.graph);
+    const finalized = run('finalize-full.mjs', fixtureData.root);
+    expect(finalized.status, finalized.stderr).toBe(0);
+    const published = read(join(fixtureData.ua, 'knowledge-graph.json'));
+    expect(published.nodes.map(item => item.filePath)).toEqual(['a.ts', 'a.ts']);
+    expect(published.analysis.completedFiles).toEqual(['a.ts']);
+    expect(published.analysis.status).toBe('partial');
+  });
+
   it('rejects a stable dirty source snapshot as a Git baseline', () => {
     const f = fixture();
     trackFixture(f);
