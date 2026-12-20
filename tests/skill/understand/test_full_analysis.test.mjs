@@ -103,6 +103,38 @@ function failSecondBatch(f) {
 }
 
 describe('full analysis publication contract', () => {
+  it('rejects configuration changes at direct full publication after completed batches', () => {
+    const fixtureData = fixture();
+    const configurationPath = join(fixtureData.inter, 'analysis-config.json');
+    save(configurationPath, { outputLanguage: 'en', mode: 'full' });
+    const computed = run('compute-batches.mjs', fixtureData.root, `--analysis-config=${configurationPath}`);
+    expect(computed.status, computed.stderr).toBe(0);
+    expect(read(join(fixtureData.inter, 'analysis-run.json')).inputIdentity).toBeTruthy();
+    const prepared = run('prepare-structure.mjs', fixtureData.root);
+    expect(prepared.status, prepared.stderr).toBe(0);
+    const manifest = read(join(fixtureData.inter, 'batches.json'));
+    for (const batch of manifest.batches) {
+      const semanticPath = join(fixtureData.inter, `semantic-${batch.batchIndex}.json`);
+      save(semanticPath, { nodes: batch.files.map(file => ({ id: `file:${file.path}`,
+        summary: `Exports a constant from ${file.path}`, tags: [], complexity: 'simple' })), edges: [] });
+      const materialized = run('materialize-batch.mjs', fixtureData.root,
+        join(fixtureData.inter, `structure-${batch.batchIndex}.json`), semanticPath,
+        join(fixtureData.inter, `batch-${batch.batchIndex}.json`));
+      expect(materialized.status, materialized.stderr).toBe(0);
+      const output = JSON.parse(materialized.stdout);
+      expect(output.failures).toEqual([]);
+      const completed = run('complete-batch.mjs', fixtureData.root, String(batch.batchIndex), String(output.partCount));
+      expect(completed.status, completed.stderr).toBe(0);
+    }
+    const merged = merge(fixtureData.root);
+    expect(merged.status, merged.stderr).toBe(0);
+    save(configurationPath, { outputLanguage: 'zh', mode: 'full' });
+    expect(expectUnpublished(fixtureData).stderr).toContain('Analysis inputs changed');
+    save(configurationPath, { outputLanguage: 'en', mode: 'full' });
+    const finalized = run('finalize-full.mjs', fixtureData.root);
+    expect(finalized.status, finalized.stderr).toBe(0);
+  });
+
   it.each(['b.ts', undefined])('rejects failed-file placeholders with filePath %s before full publication', filePath => {
     const fixtureData = fixture();
     failSecondBatch(fixtureData);
