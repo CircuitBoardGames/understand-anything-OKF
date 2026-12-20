@@ -1295,6 +1295,50 @@ describe('edges from unchanged files into reanalyzed files', () => {
     expect(graph.edges.filter(edge => edge.type === 'documents')).toEqual([restated]);
   });
 
+  it('reconciles retained module and concept edges without source file paths', () => {
+    const fixture = inboundFixture(`${parseSource}export function legacy() { return 1; }\n`, [
+      ['func:src/a.ts:parse', 'parse'],
+      ['function:src/a.ts:legacy', 'legacy'],
+    ]);
+    const previous = fixture.published();
+    previous.nodes.push(
+      { id: 'module:parser', type: 'module', name: 'Parser module', summary: 'Parser module', tags: [] },
+      { id: 'concept:parsing', type: 'concept', name: 'Parsing', summary: 'Parsing', tags: [] },
+    );
+    const inbound = [
+      fixture.edge('module:parser', fixture.fileNode.id, 'contains'),
+      fixture.edge('concept:parsing', 'func:src/a.ts:parse', 'depends_on'),
+      fixture.edge('concept:parsing', 'function:src/a.ts:legacy', 'depends_on'),
+    ];
+    previous.edges.push(...inbound);
+    writeFileSync(join(fixture.root, '.ua', 'knowledge-graph.json'), JSON.stringify(previous));
+    writeProjectFile(fixture.root, 'src/a.ts', parseSource);
+    const head = commit(fixture.root, 'remove legacy parser');
+    const { plan } = prepare(fixture.root, fixture.baseCommit);
+    expect(plan.filesToReanalyze).toEqual(['src/a.ts']);
+    const baseline = fixture.read('incremental-symbol-baseline.json').files[0];
+    expect(baseline.inboundEdges).toEqual(expect.arrayContaining(inbound));
+    expect(baseline.dependentFiles).toEqual(['README.md', 'src/b.ts']);
+
+    const service = { ...fixture.fileNode, id: 'service:src/a.ts', type: 'service' };
+    const parse = fixture.symbol('function:src/a.ts:parse', 'parse', 'src/a.ts');
+    fixture.write('batch-1.json', {
+      nodes: [service, parse],
+      edges: [fixture.edge(service.id, parse.id, 'contains')],
+    });
+    run(python, [mergeScript, fixture.root], fixture.root);
+    run(process.execPath, [finalizeScript, fixture.root], fixture.root);
+
+    const graph = fixture.published();
+    expect(graph.project.gitCommitHash).toBe(head);
+    expect(graph.edges).toContainEqual(fixture.edge('module:parser', service.id, 'contains'));
+    expect(graph.edges).toContainEqual(fixture.edge('concept:parsing', parse.id, 'depends_on'));
+    expect(graph.edges.some(edge => edge.target === 'function:src/a.ts:legacy')).toBe(false);
+    expect(fixture.read('incremental-symbol-report.json').droppedInboundEdges).toContainEqual({
+      source: 'concept:parsing', target: 'function:src/a.ts:legacy', type: 'depends_on',
+    });
+  });
+
   it('retargets whole-file inbound edges when analysis changes the file node category', () => {
     const f = inboundFixture(parseSource, [['function:src/a.ts:parse', 'parse']]);
     writeProjectFile(f.root, 'src/a.ts', `${parseSource}export function format() { return ''; }\n`);

@@ -18,20 +18,21 @@ export function indexIncrementalGraph(graph, retainedIds, currentPaths) {
   for (const edge of graph.edges) {
     const sourcePath = pathById.get(edge.source);
     const targetPath = pathById.get(edge.target);
-    if (!sourcePath || !targetPath) continue;
+    if (!targetPath) continue;
     if (sourcePath === targetPath) {
       if (!internalEdges.has(sourcePath)) internalEdges.set(sourcePath, []);
       internalEdges.get(sourcePath).push(edge);
       continue;
     }
     if (edge.type === 'imports') continue;
-    if (currentPaths.has(sourcePath)) {
-      if (!dependentFiles.has(targetPath)) dependentFiles.set(targetPath, new Set());
-      dependentFiles.get(targetPath).add(sourcePath);
-    }
     if (retainedIds.has(edge.source)) {
       if (!inboundEdges.has(targetPath)) inboundEdges.set(targetPath, []);
       inboundEdges.get(targetPath).push(edge);
+    }
+    if (!sourcePath) continue;
+    if (currentPaths.has(sourcePath)) {
+      if (!dependentFiles.has(targetPath)) dependentFiles.set(targetPath, new Set());
+      dependentFiles.get(targetPath).add(sourcePath);
     }
     if (currentPaths.has(targetPath) && retainedIds.has(edge.target)) {
       if (!semanticTargets.has(sourcePath)) semanticTargets.set(sourcePath, new Map());
