@@ -227,6 +227,8 @@ Determine whether to run a full analysis or incremental update.
 
    Treat `rerunReview === true` as a review request for all subsequent `--review` branches. Honor `rerunArchitecture` and `rerunTour` separately when recovering a failed phase.
 
+   **Resume gate:** Set `analysis-config.json.mode` to the final selected `full` or `incremental` mode before batching; a `FULL_UPDATE` transition requires the full value. Run `node "<SKILL_DIR>/analysis-status.mjs" "$PROJECT_ROOT"` and read its JSON `{status, mode, runId, pending, completed}`. A non-zero exit stops this invocation without discarding checkpoints. For `status: active` and `mode: full`, retain the existing `scan-result.json`, including its narrative, and jump to Phase 1.5; do not rerun the project-scanner agent. `--full` selects the complete inventory and still resumes valid same-input checkpoints. For active incremental work, continue with the prepared incremental plan. `pending: []` means only that batches are complete; merge, review, and publication checks must still run. `absent` and `published` statuses follow the selected pipeline normally. Never delete active intermediate artifacts to conceal an identity mismatch.
+
 8. **Collect project context for subagent injection:**
    - Read `README.md` (or `README.rst`, `readme.md`) from `$PROJECT_ROOT` if it exists. Store as `$README_CONTENT` (first 3000 characters).
    - Read the primary package manifest (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `pom.xml`) if it exists. Store as `$MANIFEST_CONTENT`.

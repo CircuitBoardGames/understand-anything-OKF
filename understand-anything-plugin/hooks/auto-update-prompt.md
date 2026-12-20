@@ -25,6 +25,8 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
    ```
 
    The helper is authoritative for `git diff --name-status -z`, renames, spaces, POSIX normalization, the current scan/ignore rules, structural fingerprints, generated artifacts, and selective import-map refresh. Do not recreate or post-filter its decisions.
+
+   If the effective exclusions are non-empty, include `--exclude "$EXCLUDE_PATTERNS"` in this preparation command and record exactly those patterns in `analysis-config.json`.
 6. Read `$UA_DIR/intermediate/incremental-plan.json`.
 
    | Action | Required behavior |
@@ -33,6 +35,8 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
    | `PARTIAL_UPDATE` | Continue with targeted analysis. |
    | `ARCHITECTURE_UPDATE` | Continue with targeted analysis, then rerun architecture and tour. |
    | `FULL_UPDATE` | Immediately invoke `/understand --full`; do not patch the incremental baseline. |
+
+   Before dispatching incremental batches, run `node "$PLUGIN_ROOT/skills/understand/analysis-status.mjs" "$PROJECT_ROOT"`. Its JSON identifies absent, published, or active work and pending/completed batch indices. A non-zero exit stops the invocation; preserve all checkpoints. Only active work may resume. Complete batches still require merge and publication checks. A transition to `/understand --full` must resolve and record the full-mode configuration before its resume gate.
 
 7. **Resolve the stored output language.** Read `$UA_DIR/config.json`; if it has an `outputLanguage` field, construct `$LANGUAGE_DIRECTIVE` from it using the exact template in `/understand`'s language configuration step (the "Language directive template"). This hook has no user interaction, so the stored preference is the only source — never re-detect. If `config.json` is missing or has no `outputLanguage`, leave `$LANGUAGE_DIRECTIVE` unset and omit it from the lesson dispatch in Phase 3 (the writer treats the directive as optional).
 
