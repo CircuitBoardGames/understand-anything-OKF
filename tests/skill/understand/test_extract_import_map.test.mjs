@@ -57,6 +57,62 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
 }
 
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
+  it.each([false, true])('resolves referenced project ownership, cycles and inherited aliases (reverse=%s)', reverse => {
+    const source = {
+      'tsconfig.json': JSON.stringify({ files: [], references: [{ path: './configs/app.json' }, { path: './tools' }] }),
+      'configs/base.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['../src/*'] } } }),
+      'configs/app.json': JSON.stringify({ extends: './base.json', include: ['../src/**/*.ts'], exclude: ['../src/excluded/**'], references: [{ path: '../tsconfig.json' }, { path: './shared.json' }] }),
+      'configs/shared.json': JSON.stringify({ files: ['../shared/index.ts'], compilerOptions: { paths: { '@/*': ['../shared/*'] } } }),
+      'tools/tsconfig.json': JSON.stringify({ include: ['*.ts'], compilerOptions: { baseUrl: '.', paths: { '@/*': ['./*'] } } }),
+      'src/index.ts': "import '@/helper'; import '../shared/index';",
+      'src/helper.ts': 'export const helper = 1;',
+      'src/excluded/index.ts': "import '@/helper'; import '../helper';",
+      'shared/index.ts': "import '@/helper';",
+      'shared/helper.ts': 'export const helper = 2;',
+      'tools/index.ts': "import '@/helper';",
+      'tools/helper.ts': 'export const helper = 3;',
+      'outside.ts': "import '@/helper';",
+    };
+    projectRoot = setupTree(source);
+    const files = Object.keys(source).map(path => ({ path, language: path.endsWith('.json') ? 'json' : 'typescript', fileCategory: path.endsWith('.json') ? 'config' : 'code' }));
+    const result = runScript(projectRoot, { projectRoot, files: reverse ? files.reverse() : files });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['src/index.ts']).toEqual(['shared/index.ts', 'src/helper.ts']);
+    expect(result.output.importMap['src/excluded/index.ts']).toEqual(['src/helper.ts']);
+    expect(result.output.importMap['shared/index.ts']).toEqual(['shared/helper.ts']);
+    expect(result.output.importMap['tools/index.ts']).toEqual(['tools/helper.ts']);
+    expect(result.output.importMap['outside.ts']).toEqual([]);
+  });
+
+  it('retains dependencies from every owning referenced project and invalidates changed ownership', () => {
+    const source = {
+      'tsconfig.json': '{ "files": [], "references": [{ "path": "./browser.json" }, { "path": "./server.json" }] }',
+      'browser.json': JSON.stringify({ files: ['src/index.ts'], compilerOptions: { paths: { platform: ['./browser.ts'] } } }),
+      'server.json': JSON.stringify({ include: ['src/**/*.ts'], compilerOptions: { paths: { platform: ['./server.ts'] } } }),
+      'src/index.ts': "import 'platform';",
+      'browser.ts': 'export const browser = true;',
+      'server.ts': 'export const server = true;',
+    };
+    projectRoot = setupTree(source);
+    const input = { projectRoot, files: Object.keys(source).map(path => ({ path, language: path.endsWith('.json') ? 'json' : 'typescript', fileCategory: path.endsWith('.json') ? 'config' : 'code' })), analysisPaths: ['src/index.ts'] };
+    const result = runScript(projectRoot, input);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/index.ts']).toEqual(['browser.ts', 'server.ts']);
+    writeFileSync(join(projectRoot, 'server.json'), JSON.stringify({ files: [], compilerOptions: { paths: { platform: ['./server.ts'] } } }));
+    const updated = runScript(projectRoot, input);
+    expect(updated.status, updated.stderr).toBe(0);
+    expect(updated.output.importMap['src/index.ts']).toEqual(['browser.ts']);
+  });
+
+  it('rejects missing referenced configs without publishing an incomplete import map', () => {
+    projectRoot = setupTree({ 'tsconfig.json': '{"files":[],"references":[{"path":"./missing.json"}]}' });
+    const result = runScript(projectRoot, { projectRoot, files: [{ path: 'tsconfig.json', language: 'json', fileCategory: 'config' }] });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('missing.json');
+    expect(result.output).toBeNull();
+  });
+
   it.each(['export { value } from', 'export * from', 'export * as api from', 'import { value } from'])('decodes escaped module paths in %s', statement => {
     const source = {
       'client.ts': `${statement} './\\u0068\\u{0065}lper.js';`,

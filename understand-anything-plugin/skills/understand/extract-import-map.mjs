@@ -40,7 +40,7 @@
  */
 
 import { createRequire, isBuiltin } from 'node:module';
-import { dirname, resolve, join, posix, isAbsolute, relative } from 'node:path';
+import { dirname, resolve, join, posix, isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -204,13 +204,14 @@ function dirOf(p) {
 // same config 1000 times).
 // ---------------------------------------------------------------------------
 
-function parseTsConfigText(raw, filename, cache) {
+function parseTsConfigText(raw, filename, cache, projectRoot) {
   parseJsoncObject(raw, filename);
   const fail = diagnostic => {
     throw new Error(`${filename}: ${typescript.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`);
   };
   const parsed = typescript.getParsedCommandLineOfConfigFile(filename, {}, {
     ...typescript.sys,
+    getCurrentDirectory: () => projectRoot,
     readFile(path) {
       const text = typescript.sys.readFile(path);
       if (text !== undefined) parseJsoncObject(text, path);
@@ -222,6 +223,9 @@ function parseTsConfigText(raw, filename, cache) {
   if (error) fail(error);
   const options = parsed.options;
   return {
+    filename,
+    fileNames: parsed.fileNames,
+    references: parsed.projectReferences ?? [],
     paths: new Map(Object.entries(options.paths ?? {})),
     pathsBase: options.baseUrl ?? options.pathsBasePath ?? dirname(filename),
     baseUrl: options.baseUrl,
@@ -258,6 +262,9 @@ function parseTsConfigText(raw, filename, cache) {
  */
 async function loadTsConfigs(projectRoot, files) {
   const out = new Map();
+  const byFile = new Map();
+  const fileSet = new Set(files.map(file => resolve(projectRoot, file.path)));
+  const visited = new Set();
   const cache = new Map();
   const warnings = [];
   const failures = [];
@@ -287,10 +294,44 @@ async function loadTsConfigs(projectRoot, files) {
       );
       continue;
     }
-    const parsed = parseTsConfigText(raw, resolve(projectRoot, p), cache);
-    out.set(dirOf(p), parsed);
+    const pending = [{ filename: resolve(projectRoot, p), raw }];
+    for (let index = 0; index < pending.length; index++) {
+      const entry = pending[index];
+      if (visited.has(entry.filename)) continue;
+      visited.add(entry.filename);
+      const parsed = parseTsConfigText(entry.raw ?? readFileSync(entry.filename, 'utf8'), entry.filename, cache, projectRoot);
+      const { fileNames, references, ...config } = parsed;
+      if (index === 0) out.set(dirOf(p), { ...config, solution: references.length > 0 });
+      for (const filename of fileNames) {
+        if (!fileSet.has(filename)) continue;
+        const path = toPosix(relative(projectRoot, filename));
+        if (!byFile.has(path)) byFile.set(path, []);
+        byFile.get(path).push(config);
+      }
+      for (const reference of references) {
+        const filename = resolve(typescript.resolveProjectReferencePath(reference));
+        const path = relative(projectRoot, filename);
+        if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) {
+          throw new Error(`Project reference escapes projectRoot: ${filename}`);
+        }
+        if (visited.has(filename)) continue;
+        pending.push({ filename });
+      }
+    }
   }
-  return { configs: out, warnings, failures };
+  for (const configs of byFile.values()) configs.sort((first, second) => comparePaths(first.filename, second.filename));
+  return { configs: out, byFile, warnings, failures };
+}
+
+function configsForFile(file, ctx) {
+  const path = toPosix(file.path);
+  const owned = ctx.tsConfigsByFile.get(path);
+  const config = ctx.tsConfigs.get(findNearestConfigDir(dirOf(path), ctx.tsConfigs));
+  if (owned) {
+    const nearest = config && !config.solution ? owned.find(owner => owner.filename === config.filename) : undefined;
+    return nearest ? [nearest] : owned;
+  }
+  return config && !config.solution && /\.[cm]?jsx?$/.test(path) ? [config] : [undefined];
 }
 
 /**
@@ -817,6 +858,7 @@ async function buildResolutionContext(projectRoot, files) {
   for (const w of swiftResult.warnings) process.stderr.write(w);
   for (const w of workspaceResult.warnings) process.stderr.write(w);
   const tsConfigs = tsResult.configs;
+  const tsConfigsByFile = tsResult.byFile;
   const goModules = goResult.modules;
   const phpAutoloads = phpResult.autoloads;
   const workspacePackages = workspaceResult.packages;
@@ -824,9 +866,8 @@ async function buildResolutionContext(projectRoot, files) {
   const packageJsonCache = typescript.createModuleResolutionCache(projectRoot, path => path).getPackageJsonInfoCache();
   for (const file of files) {
     if (file.fileCategory !== 'code' || !/[.][cm]?tsx?$/i.test(file.path)) continue;
-    const configDir = findNearestConfigDir(dirOf(toPosix(file.path)), tsConfigs);
-    const config = tsConfigs.get(configDir);
-    if (!/^node(?:16|18|20|next)$/.test(config?.moduleKind ?? '')) continue;
+    const configs = configsForFile(file, { tsConfigs, tsConfigsByFile });
+    if (!configs.some(config => /^node(?:16|18|20|next)$/.test(config?.moduleKind ?? ''))) continue;
     typeScriptModuleFormats.set(file.path, typescript.getImpliedNodeFormatForFile(
       resolve(projectRoot, file.path), packageJsonCache, typescript.sys, { module: typescript.ModuleKind.NodeNext },
     ));
@@ -860,6 +901,7 @@ async function buildResolutionContext(projectRoot, files) {
     projectRoot,
     fileSet,
     tsConfigs,
+    tsConfigsByFile,
     typeScriptModuleFormats,
     goModules,
     goFilesByDir,
@@ -1239,7 +1281,7 @@ function resolveWorkspaceImport(specifier, ctx, isRequire = false, config) {
  * targets are anchored at THAT tsconfig's directory, matching the way the
  * TypeScript compiler resolves nested project configs.
  */
-export function resolveTsJsImport(rawImport, file, ctx, isRequire = false, isDynamic = false) {
+export function resolveTsJsImport(rawImport, file, ctx, isRequire = false, isDynamic = false, tsConfig = configsForFile(file, ctx)[0]) {
   if (!rawImport || typeof rawImport !== 'string') return null;
   const src = rawImport.trim();
   if (!src) return null;
@@ -1257,8 +1299,6 @@ export function resolveTsJsImport(rawImport, file, ctx, isRequire = false, isDyn
   // resolve against `pathsBase`, the directory TypeScript anchors them to.
   // Without the walk-up, a root tsconfig would either swallow aliases that
   // belong to a sub-package or fail to apply sub-package-defined aliases.
-  const tsConfigDir = findNearestConfigDir(importerDir, ctx.tsConfigs);
-  const tsConfig = tsConfigDir === undefined ? undefined : ctx.tsConfigs.get(tsConfigDir);
   if (tsConfig) {
     const { paths, pathsBase } = tsConfig;
     if (paths && paths.size > 0) {
@@ -1291,7 +1331,8 @@ export function resolveTsJsImport(rawImport, file, ctx, isRequire = false, isDyn
   // index before giving up; non-workspace bare specifiers still return null.
   const commonJsTs = (!isDynamic && /[.]cts$/i.test(file.path))
     || (/[.][cm]?tsx?$/i.test(file.path) && tsConfig?.moduleKind === 'commonjs')
-    || (!isDynamic && ctx.typeScriptModuleFormats.get(file.path) === typescript.ModuleKind.CommonJS);
+    || (!isDynamic && /^node(?:16|18|20|next)$/.test(tsConfig?.moduleKind ?? '')
+      && ctx.typeScriptModuleFormats.get(file.path) === typescript.ModuleKind.CommonJS);
   const workspaceResolved = resolveWorkspaceImport(src, ctx, isRequire || commonJsTs, tsConfig);
   if (workspaceResolved) return workspaceResolved;
 
@@ -2682,8 +2723,8 @@ function resolveImport(imp, file, ctx) {
   const lang = file.language;
   const src = imp.source;
   if (TS_JS_LANGS.has(lang)) {
-    const out = resolveTsJsImport(src, file, ctx, imp.isRequire === true, imp.isDynamic === true);
-    return out ? [out] : [];
+    return [...new Set(configsForFile(file, ctx).map(config =>
+      resolveTsJsImport(src, file, ctx, imp.isRequire === true, imp.isDynamic === true, config)).filter(Boolean))];
   }
   if (lang === 'python') {
     return resolvePythonImport(src, imp.specifiers, file, ctx);
