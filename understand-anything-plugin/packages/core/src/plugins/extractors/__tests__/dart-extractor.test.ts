@@ -35,6 +35,25 @@ describe("DartExtractor", () => {
   });
 
   describe("extractStructure - functions", () => {
+    it("includes multi-line function bodies and intervening comments in line ranges", () => {
+      const { tree, parser, root } = parse(`int add(int left, int right) {
+  final sum = left + right;
+  return sum;
+}
+int twice(int value)
+  /* expression body */
+  => value * 2;
+`);
+      expect(root.hasError).toBe(false);
+      const result = extractor.extractStructure(root);
+      expect(result.functions.map(fn => [fn.name, fn.lineRange])).toEqual([
+        ["add", [1, 4]],
+        ["twice", [5, 7]],
+      ]);
+      tree.delete();
+      parser.delete();
+    });
+
     it("extracts a simple top-level function with params and return type", () => {
       const { tree, parser, root } = parse(`int add(int a, int b) => a + b;\n`);
       const result = extractor.extractStructure(root);
@@ -273,6 +292,109 @@ describe("DartExtractor", () => {
   });
 
   describe("extractStructure - constructors", () => {
+    it("extracts all constructor signatures with complete ranges and private visibility", () => {
+      const { tree, parser, root } = parse(`class Widget {
+  final String title;
+  const Widget({super.key, required this.title});
+  const Widget.named(this.title);
+  const Widget._constant(this.title);
+  Widget.withBody(this.title) {
+    validate(title);
+  }
+  Widget.withInit(String value) : title = normalize(value) {
+    setup(value);
+  }
+  factory Widget.redir(String title) = _SubWidget;
+  factory Widget._redirect(String title) = _SubWidget.named;
+  Widget._internal(this.title);
+  factory Widget.from(String title) {
+    return create(title);
+  }
+}
+class _Hidden {
+  const _Hidden.named();
+}
+`);
+      expect(root.hasError).toBe(false);
+      const result = extractor.extractStructure(root);
+      expect(result.classes[0].methods).toEqual([
+        "Widget", "Widget.named", "Widget._constant", "Widget.withBody", "Widget.withInit",
+        "Widget.redir", "Widget._redirect", "Widget._internal", "Widget.from",
+      ]);
+      expect(result.functions.map(fn => [fn.name, fn.params, fn.returnType, fn.lineRange])).toEqual([
+        ["Widget", ["key", "title"], undefined, [3, 3]],
+        ["Widget.named", ["title"], undefined, [4, 4]],
+        ["Widget._constant", ["title"], undefined, [5, 5]],
+        ["Widget.withBody", ["title"], undefined, [6, 8]],
+        ["Widget.withInit", ["value"], undefined, [9, 11]],
+        ["Widget.redir", ["title"], undefined, [12, 12]],
+        ["Widget._redirect", ["title"], undefined, [13, 13]],
+        ["Widget._internal", ["title"], undefined, [14, 14]],
+        ["Widget.from", ["title"], undefined, [15, 17]],
+        ["_Hidden.named", [], undefined, [20, 20]],
+      ]);
+      expect(result.exports.map(entry => entry.name)).toEqual([
+        "Widget", "Widget.named", "Widget.withBody", "Widget.withInit", "Widget.redir", "Widget.from", "Widget",
+      ]);
+      const calls = extractor.extractCallGraph(root);
+      expect(calls).toEqual([
+        { caller: "Widget.withBody", callee: "validate", lineNumber: 7 },
+        { caller: "Widget.withInit", callee: "normalize", lineNumber: 9 },
+        { caller: "Widget.withInit", callee: "setup", lineNumber: 10 },
+        { caller: "Widget.from", callee: "create", lineNumber: 16 },
+      ]);
+      for (const call of calls) {
+        const caller = result.functions.find(fn => fn.name === call.caller)!;
+        expect(caller).toBeDefined();
+        expect(call.lineNumber).toBeGreaterThanOrEqual(caller.lineRange[0]);
+        expect(call.lineNumber).toBeLessThanOrEqual(caller.lineRange[1]);
+      }
+      tree.delete();
+      parser.delete();
+    });
+
+    it("attributes initializer calls to constructors without bodies", () => {
+      const { tree, parser, root } = parse(`class Counter {
+  final int value;
+  Counter(int input) : value = normalize(input);
+  Counter.redirect(int input) : this(adjust(input));
+}
+`);
+      expect(root.hasError).toBe(false);
+      expect(extractor.extractCallGraph(root)).toEqual([
+        { caller: "Counter", callee: "normalize", lineNumber: 3 },
+        { caller: "Counter.redirect", callee: "adjust", lineNumber: 4 },
+      ]);
+      tree.delete();
+      parser.delete();
+    });
+
+    it("includes complete method, accessor and expression bodies without consuming the next declaration", () => {
+      const { tree, parser, root } = parse(`abstract class Counter {
+  int count = 0;
+  int get current {
+    return count;
+  }
+  set current(int value) {
+    count = value;
+  }
+  int increment()
+    => count + 1;
+  int abstractMethod();
+  void reset() {
+    count = 0;
+  }
+}
+`);
+      expect(root.hasError).toBe(false);
+      expect(extractor.extractStructure(root).functions.map(fn => [fn.name, fn.lineRange])).toEqual([
+        ["current", [3, 5]], ["current", [6, 8]], ["increment", [9, 10]],
+        ["abstractMethod", [11, 11]], ["reset", [12, 14]],
+      ]);
+      tree.delete();
+      parser.delete();
+    });
+
     it("treats an unnamed constructor as a method named after the class", () => {
       const { tree, parser, root } = parse(`class Foo {
   int x;
