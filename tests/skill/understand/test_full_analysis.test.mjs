@@ -128,6 +128,9 @@ describe('full analysis publication contract', () => {
     }
     const merged = merge(fixtureData.root);
     expect(merged.status, merged.stderr).toBe(0);
+    const candidate = read(join(fixtureData.inter, 'assembled-graph.json'));
+    candidate.project = fixtureData.graph.project;
+    save(join(fixtureData.inter, 'assembled-graph.json'), candidate);
     save(configurationPath, { outputLanguage: 'zh', mode: 'full' });
     expect(expectUnpublished(fixtureData).stderr).toContain('Analysis inputs changed');
     save(configurationPath, { outputLanguage: 'en', mode: 'full' });
