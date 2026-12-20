@@ -1,6 +1,7 @@
 import type { StructuralAnalysis } from "../../types.js";
 import type { TreeSitterNode } from "./types.js";
 import ts from "typescript";
+import type { TypeScriptBindings } from "./typescript-bindings.js";
 
 export function staticProperty(node: TreeSitterNode | null): string | undefined {
   if (!node) return undefined;
@@ -21,9 +22,12 @@ function member(node: TreeSitterNode | null): { object: TreeSitterNode; property
   return object && property !== undefined ? { object, property } : undefined;
 }
 
-export function commonJsExportName(node: TreeSitterNode | null): string | undefined {
+export function commonJsExportName(node: TreeSitterNode | null, bindings?: TypeScriptBindings): string | undefined {
   const target = member(node);
   if (!target) return undefined;
+  let base = target.object;
+  while (member(base)) base = member(base)!.object;
+  if (base.type !== "identifier" || bindings && !bindings.isUnbound(base.text, base)) return undefined;
   if (target.object.type === "identifier" && target.object.text === "module" && target.property === "exports") return "default";
   if (target.object.type === "identifier" && target.object.text === "exports") return target.property;
   const outer = member(target.object);
@@ -31,9 +35,9 @@ export function commonJsExportName(node: TreeSitterNode | null): string | undefi
   return undefined;
 }
 
-export function commonJsExports(node: TreeSitterNode): StructuralAnalysis["exports"] {
+export function commonJsExports(node: TreeSitterNode, bindings?: TypeScriptBindings): StructuralAnalysis["exports"] {
   if (node.type !== "assignment_expression") return [];
-  const name = commonJsExportName(node.childForFieldName("left"));
+  const name = commonJsExportName(node.childForFieldName("left"), bindings);
   const value = node.childForFieldName("right");
   if (name === undefined || !value) return [];
   const lineNumber = node.startPosition.row + 1;

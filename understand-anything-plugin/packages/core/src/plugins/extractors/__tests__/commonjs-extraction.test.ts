@@ -6,6 +6,26 @@ const plugin = new TreeSitterPlugin();
 beforeAll(async () => { await plugin.init(); });
 
 describe("CommonJS structural extraction", () => {
+  it.each([
+    "function run(require, exports, module) { require('./fake'); exports.fake = 1; module.exports = fake; }",
+    "const require = loader; const exports = {}; const module = {}; require('./fake'); exports.fake = 1; module.exports = fake;",
+    "{ let require = loader; let exports = {}; let module = {}; require('./fake'); exports.fake = 1; module.exports = fake; }",
+    "function run({require, exports: renamed}, ...module) { require('./fake'); module.exports = fake; }",
+    "function run() { require('./fake'); exports.fake = 1; module.exports = fake; var require, exports, module; }",
+    "import require from './loader'; import { exports, module } from './bindings'; require('./fake'); exports.fake = 1; module.exports = fake;",
+  ])("does not treat shadowed bindings as CommonJS: %s", source => {
+    const analysis = plugin.analyzeFile("index.js", source);
+    expect(analysis.imports.filter(imported => imported.isRequire)).toEqual([]);
+    expect(analysis.exports).toEqual([]);
+  });
+
+  it("keeps unshadowed outer CommonJS bindings after nested shadow scopes", () => {
+    const analysis = plugin.analyzeFile("index.js", `function run(require, exports, module) { require('./fake'); exports.fake = 1; module.exports = fake; }
+require('./real'); exports.real = 1;`);
+    expect(analysis.imports.map(imported => imported.source)).toEqual(["./real"]);
+    expect(analysis.exports.map(exported => exported.name)).toEqual(["real"]);
+  });
+
   it("extracts controller dependencies and exported handlers with stable function identities", () => {
     const source = `const prisma = require('../db');
 const { ApiError, wrap: handler, optional = null, ...rest } = require('../utils/errors');
