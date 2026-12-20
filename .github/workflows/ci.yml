@@ -76,4 +76,4 @@ jobs:
           pnpm --filter @understand-anything/dashboard test:navigation
 
       - name: Test Python skill helpers
-        run: python -m unittest tests.skill.understand.test_merge_batch_graphs tests.skill.understand.test_merge_subdomain_graphs tests.skill.knowledge.test_parse_knowledge_base -v
+        run: python -m unittest tests.skill.understand.test_merge_batch_graphs tests.skill.understand.test_merge_subdomain_graphs tests.skill.understand.test_csharp_namespace_graph tests.skill.knowledge.test_parse_knowledge_base -v
