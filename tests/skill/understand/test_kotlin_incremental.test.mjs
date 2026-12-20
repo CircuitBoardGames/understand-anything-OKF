@@ -87,7 +87,9 @@ describe('Kotlin declaration evidence', () => {
     const before = parse('fun String.save() {}\nfun keep() {}\n');
     expect(before.symbolEvidence.functions[0].scope).toEqual({ kind: 'class', name: 'String' });
     const moved = parse('fun Int.save() {}\nfun keep() {}\n');
-    expect(compareFileSymbols(graph(['String.save']), graph(['Int.save']), before, moved).missing[0].status).toBe('deleted');
+    expect(compareFileSymbols(graph(['String.save']), graph(['Int.save']), before, moved).missing[0].status).toBe('unknown');
+    const renamed = parse('fun Int.persist() {}\nfun keep() {}\n');
+    expect(compareFileSymbols(graph(['String.save']), graph(['Int.persist']), before, renamed).missing[0].status).toBe('deleted');
     const extensionProperty = parse('val String.save: () -> Unit\n get() = {}\n');
     expect(extensionProperty.status).toBe('succeeded');
     expect(compareFileSymbols(graph(['String.save']), graph([]), before, extensionProperty).missing[0].status).toBe('unknown');

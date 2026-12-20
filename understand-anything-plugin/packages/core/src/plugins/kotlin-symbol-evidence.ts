@@ -34,6 +34,7 @@ export function collectKotlinSymbolEvidence(root: TreeSitterNode, structure: Str
       if (name && functions.has(key(name, lineRange))) evidence.functions.push({ name, scope: owner, lineRange });
       else gap("callable", name, "Callable declaration is not covered by structural extraction", owner);
       if (owner.kind === "unknown") gap("callable", name, "Unresolved extension receiver ownership", owner);
+      if (receiver && scope.kind === "file") gap("callable", name, "Extension receiver type equivalence is not verified", UNKNOWN_SCOPE);
       childScope = { kind: "local", id: node.id };
     } else if (["lambda_literal", "anonymous_function", "object_literal", "secondary_constructor", "anonymous_initializer"].includes(node.type)) {
       if (node.type === "secondary_constructor") gap("callable", "constructor", "Constructor declaration is not structurally inventoried");
@@ -45,7 +46,8 @@ export function collectKotlinSymbolEvidence(root: TreeSitterNode, structure: Str
       const owner = receiver && scope.kind !== "local"
         ? scope.kind === "file" ? { kind: "class" as const, name: receiver.text } : UNKNOWN_SCOPE
         : scope;
-      gap("callable", name, "Property callability is not structurally verified", owner);
+      gap("callable", name, "Property callability is not structurally verified",
+        receiver && scope.kind !== "local" ? UNKNOWN_SCOPE : owner);
     } else if (node.type === "class_parameter" && node.children.some(child => ["val", "var"].includes(child.type))) {
       gap("callable", kotlinIdentifier(node.namedChildren.find(child => child.type === "identifier")),
         "Parameter-property callability is not structurally verified");
