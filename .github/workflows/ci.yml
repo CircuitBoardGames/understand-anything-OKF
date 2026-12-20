@@ -24,8 +24,18 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      TMPDIR: ${{ github.workspace }}/.private/validation/tmp
+      TMP: ${{ github.workspace }}/.private/validation/tmp
+      TEMP: ${{ github.workspace }}/.private/validation/tmp
+      GIT_CEILING_DIRECTORIES: ${{ github.workspace }}/.private/validation/tmp
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v7
+
+      - name: Create validation directory
+        shell: bash
+        run: mkdir -p "$TMPDIR"
 
       - uses: pnpm/action-setup@v6
 
@@ -64,11 +74,6 @@ jobs:
         shell: bash
         timeout-minutes: 10
         env:
-          TMPDIR: ${{ github.workspace }}/.private/validation/tmp
-          TMP: ${{ github.workspace }}/.private/validation/tmp
-          TEMP: ${{ github.workspace }}/.private/validation/tmp
-          GIT_CEILING_DIRECTORIES: ${{ github.workspace }}/.private/validation/tmp
-          PYTHONDONTWRITEBYTECODE: '1'
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.private/validation/browsers
         run: |
           mkdir -p "$TMPDIR"
