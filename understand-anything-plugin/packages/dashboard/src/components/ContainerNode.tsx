@@ -74,7 +74,7 @@ function ContainerNodeComponent({ data, width, height }: NodeProps<ContainerFlow
           style={{ display: "flex", alignItems: "center", gap: 6 }}
         >
           {data.isExpanded && <span style={{ fontSize: 10 }}>▾</span>}
-          {labelText}
+          <span>{labelText}</span>
           {data.searchHitCount != null && data.searchHitCount > 0 && (
             <span
               className="font-mono"
