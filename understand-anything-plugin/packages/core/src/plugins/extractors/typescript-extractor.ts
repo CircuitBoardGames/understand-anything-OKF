@@ -490,6 +490,14 @@ export class TypeScriptExtractor implements LanguageExtractor {
     // `export { x } from "./a"`) depend on the source module exactly like an
     // import does. Barrel files consist almost entirely of these, so without
     // recording them every barrel looks edgeless to the import resolver.
+    const value = node.childForFieldName("value");
+    if (value && !["generator_function", "function_declaration", "class_declaration"].includes(value.type)) {
+      this.extractVariableDeclarations(node, functions);
+      if (!exportedNames.has("default")) {
+        exports.push({ name: "default", lineNumber: node.startPosition.row + 1, isDefault: true });
+        exportedNames.add("default");
+      }
+    }
     const sourceNode = node.childForFieldName("source");
     if (sourceNode) {
       imports.push({

@@ -15,12 +15,13 @@ export interface ValueFunction {
 /** 共享函数身份，使结构、调用关系和符号证据使用相同的 AST 节点。 */
 export function extractValueFunctions(declaration: Node): ValueFunction[] {
   const functions: ValueFunction[] = [];
-  for (const declarator of declaration.namedChildren) {
+  const defaultValue = declaration.type === "export_statement" ? declaration.childForFieldName("value") : null;
+  for (const declarator of defaultValue ? [declaration] : declaration.namedChildren) {
     const assignment = declarator.type === "assignment_expression";
-    if (!assignment && declarator.type !== "variable_declarator") continue;
+    if (!defaultValue && !assignment && declarator.type !== "variable_declarator") continue;
     const binding = declarator.childForFieldName(assignment ? "left" : "name");
-    const name = assignment ? commonJsExportName(binding) : binding?.type === "identifier" ? binding.text : undefined;
-    const value = declarator.childForFieldName(assignment ? "right" : "value");
+    const name = defaultValue ? "default" : assignment ? commonJsExportName(binding) : binding?.type === "identifier" ? binding.text : undefined;
+    const value = defaultValue ?? declarator.childForFieldName(assignment ? "right" : "value");
     if (name === undefined || !value) continue;
     const pending = [{ node: value, path: assignment && name === "default" && value.type === "object" ? "" : name, bound: true }];
     while (pending.length) {
@@ -68,6 +69,10 @@ export function extractValueFunctions(declaration: Node): ValueFunction[] {
 export function collectValueFunctions(root: Node): Map<number, ValueFunction> {
   const values = new Map<number, ValueFunction>();
   for (const statement of root.namedChildren) {
+    if (statement.type === "export_statement" && statement.childForFieldName("value")) {
+      for (const value of extractValueFunctions(statement)) values.set(value.node.id, value);
+      continue;
+    }
     const declarations = statement.type === "export_statement" ? statement.namedChildren : [statement];
     for (const declaration of declarations) {
       if (!["lexical_declaration", "variable_declaration", "expression_statement"].includes(declaration.type)) continue;
