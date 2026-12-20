@@ -60,5 +60,20 @@ jobs:
       - name: Test skill
         run: pnpm test
 
+      - name: Test dashboard navigation in Chromium
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TMPDIR: ${{ github.workspace }}/.private/validation/tmp
+          TMP: ${{ github.workspace }}/.private/validation/tmp
+          TEMP: ${{ github.workspace }}/.private/validation/tmp
+          GIT_CEILING_DIRECTORIES: ${{ github.workspace }}/.private/validation/tmp
+          PYTHONDONTWRITEBYTECODE: '1'
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.private/validation/browsers
+        run: |
+          mkdir -p "$TMPDIR"
+          pnpm --filter @understand-anything/dashboard exec playwright install --with-deps chromium
+          pnpm --filter @understand-anything/dashboard test:navigation
+
       - name: Test Python skill helpers
         run: python -m unittest tests.skill.understand.test_merge_batch_graphs tests.skill.understand.test_merge_subdomain_graphs tests.skill.knowledge.test_parse_knowledge_base -v

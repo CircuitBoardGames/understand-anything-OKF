@@ -10,13 +10,14 @@ const server = await createServer({
   root, configFile: false, plugins: [react(), tailwindcss()],
   server: { host: "127.0.0.1", port: 0 },
 });
-await server.listen();
-const browser = await chromium.launch({
-  headless: true,
-  executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-});
+let browser;
 
 try {
+  await server.listen();
+  browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+  });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors = [];
   const failure = Promise.withResolvers();
@@ -32,8 +33,11 @@ try {
   });
   await Promise.race([failure.promise, verifyNavigation(page, errors)]);
 } finally {
-  await browser.close();
-  await server.close();
+  try {
+    await browser?.close();
+  } finally {
+    await server.close();
+  }
 }
 
 async function verifyNavigation(page, errors) {
