@@ -79,6 +79,8 @@ fi
 
 Use `$PLUGIN_ROOT` for every reference to agent definitions in subsequent phases.
 
+Run `node "$PLUGIN_ROOT/scripts/check-core-build.mjs"` before reading or generating analysis artifacts. A failed check stops this invocation; follow its rebuild diagnostic and require a successful check before restarting. Existing compiled files alone do not establish that the installed core matches the source.
+
 ### Phase 1: Detect Existing Graph
 
 1. Check if `$UA_DIR/knowledge-graph.json` exists
@@ -142,12 +144,7 @@ graph context below. A ranked query does not establish domain coverage.
 
 ### Phase 5: Validate and Save
 
-1. Keep the generated candidate at `$UA_DIR/intermediate/domain-analysis.json`. The publication helper imports the core schema from `$PLUGIN_ROOT/packages/core/dist/schema.js`. If the build is absent, install the plugin's locked dependencies and build core before proceeding:
-   ```bash
-   cd "$PLUGIN_ROOT"
-   pnpm install --frozen-lockfile
-   pnpm --filter @understand-anything/core build
-   ```
+1. Keep the generated candidate at `$UA_DIR/intermediate/domain-analysis.json`. The compiled-core preflight in Phase 0 must have succeeded; a missing or stale build stops publication without changing the candidate or baseline.
 2. Publish through the bundled helper:
    ```bash
    node "$PLUGIN_ROOT/skills/understand-domain/domain-curation.mjs" apply \

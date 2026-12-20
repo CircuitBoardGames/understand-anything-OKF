@@ -59,7 +59,7 @@ Determine whether to run a full analysis or incremental update.
      - Set `PROJECT_ROOT` to the resolved absolute path.
    - If no directory path argument is found, set `PROJECT_ROOT` to the current working directory.
    - **Preserve the requested source.** Keep `PROJECT_ROOT` at the requested worktree or subdirectory throughout scanning, analysis, Git metadata reads, and publication. Branch-only files and local edits belong to that source. Do not replace it with the main checkout. After successful publication, the worktree preservation helper exports artifacts into a separate durable archive under Git's common directory without changing the main checkout's graph.
-1.5. **Ensure the plugin is built.** Later phases invoke Node scripts that import `@understand-anything/core`. On a fresh install `packages/core/dist/` does not exist yet — build once.
+1.5. **Verify the compiled plugin.** Later phases invoke Node scripts that import `@understand-anything/core`. Verify that the installed source, compiled output, and required APIs belong to the same successful build before starting analysis.
 
    **Important:** do **not** assume the plugin root is simply two directories above the skill path string. In many installations `~/.agents/skills/understand` is a symlink into the real plugin checkout. Prefer runtime-provided plugin roots first (for Claude), then fall back to universal symlinks, skill symlink resolution, and common clone-based install paths.
 
@@ -107,12 +107,10 @@ Determine whether to run a full analysis or incremental update.
      exit 1
    fi
 
-   if [ ! -f "$PLUGIN_ROOT/packages/core/dist/index.js" ]; then
-     cd "$PLUGIN_ROOT" && (pnpm install --frozen-lockfile 2>/dev/null || pnpm install) && pnpm --filter @understand-anything/core build
-   fi
+   node "$PLUGIN_ROOT/scripts/check-core-build.mjs"
    ```
 
-   If `pnpm` is missing, report to the user: "Install Node.js ≥ 22 and pnpm ≥ 10, then re-run `/understand`."
+   A failed check stops analysis before any baseline is changed. Follow the diagnostic to rebuild the installed plugin's core, then require this check to succeed before restarting. If dependencies are missing, install the plugin's locked dependencies first. Do not accept the mere presence of `dist/index.js`, a previous successful invocation, or a matching package version as build evidence. A current build does not need recompilation. Node.js ≥ 22 and pnpm ≥ 10 are required for installation and rebuilding.
 
 1.7. **Resolve the data directory `$UA_DIR`.** All Understand-Anything artifacts live in the project's data directory. Resolve it once, now that `$PROJECT_ROOT` is known, and reuse `$UA_DIR` for every read and write in later phases:
    ```bash
