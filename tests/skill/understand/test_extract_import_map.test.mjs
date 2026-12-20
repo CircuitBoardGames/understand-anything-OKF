@@ -3984,6 +3984,39 @@ describe('extract-import-map.mjs — output schema invariants', () => {
     }
   });
 
+  it.each([
+    ['main.cjs', "require('./main.cjs'); require('./helper.cjs');"],
+    ['main.mjs', "import './main.mjs'; export * from './main.mjs'; import('./main.mjs'); import './helper.cjs';"],
+  ])('assembles and batches actual %s self-imports without emitting self-targets', (entryPath, source) => {
+    projectRoot = setupTree({ [entryPath]: source, 'helper.cjs': 'module.exports = 1;', 'README.md': '# Self import fixture' });
+    const intermediate = join(projectRoot, '.ua', 'intermediate');
+    mkdirSync(intermediate, { recursive: true });
+    const inventoryPath = join(intermediate, 'inventory.json');
+    const inputPath = join(intermediate, 'import-input.json');
+    const importsPath = join(intermediate, 'imports.json');
+    const narrativePath = join(intermediate, 'narrative.json');
+    const scanPath = join(intermediate, 'scan-result.json');
+    const run = (script, ...args) => {
+      const result = spawnSync(process.execPath, [join(dirname(SCRIPT), script), ...args], { encoding: 'utf8' });
+      expect(result.status, result.stderr).toBe(0);
+    };
+    run('scan-project.mjs', projectRoot, inventoryPath, '--exclude-analysis-data');
+    const inventory = JSON.parse(readFileSync(inventoryPath, 'utf8'));
+    writeFileSync(inputPath, JSON.stringify({ projectRoot, files: inventory.files }));
+    run('extract-import-map.mjs', inputPath, importsPath);
+    const extraction = JSON.parse(readFileSync(importsPath, 'utf8'));
+    expect(extraction.failures).toEqual([]);
+    expect(extraction.importMap).toEqual({ [entryPath]: ['helper.cjs'], 'helper.cjs': [], 'README.md': [] });
+    expect(extraction.stats).toEqual({ filesScanned: 3, filesWithImports: 1, totalEdges: 1 });
+    writeFileSync(narrativePath, JSON.stringify({ name: 'Self import fixture', description: 'JavaScript module with a self-reference and a helper dependency', languages: ['javascript'], frameworks: [] }));
+    run('assemble-scan-result.mjs', inventoryPath, importsPath, narrativePath, scanPath);
+    expect(JSON.parse(readFileSync(scanPath, 'utf8')).importMap).toEqual(extraction.importMap);
+    run('compute-batches.mjs', projectRoot);
+    const batches = JSON.parse(readFileSync(join(intermediate, 'batches.json'), 'utf8'));
+    expect(batches.batches.flatMap(batch => batch.files.map(file => file.path)).sort()).toEqual(inventory.files.map(file => file.path).sort());
+    expect(Object.assign({}, ...batches.batches.map(batch => batch.batchImportData))).toEqual(extraction.importMap);
+  });
+
   it('every input file appears in importMap (even with zero imports)', () => {
     projectRoot = setupTree({
       'a.ts': `// no imports\nexport const a = 1;\n`,

@@ -2907,6 +2907,7 @@ async function main() {
             }
           }
         }
+        resolvedSet.delete(path);
         return [...resolvedSet].sort((a, b) =>
           file.language === 'scala'
             ? compareScalaPackageMembers(a, b)
