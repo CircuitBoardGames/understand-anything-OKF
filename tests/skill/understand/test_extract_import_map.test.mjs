@@ -300,6 +300,20 @@ second.inflector.inflect({ 'api' => 'Api' })`,
     expect(result.stderr).toContain('ambiguous Ruby autoload root shared');
   });
 
+  it.each(['loader.push_dir(ROOT)', 'config.autoload_paths << Rails.root.join(ROOT)'])('does not index a constant token as an autoload directory: %s', configuration => {
+    const result = scan({
+      'loader.rb': `ROOT = 'actual'; loader = Zeitwerk::Loader.new; ${configuration}`,
+      'ROOT/phantom.rb': 'class Phantom; end',
+      'actual/other.rb': 'class Other; end',
+      'app/models/valid.rb': 'class Valid; end',
+      'client.rb': 'Phantom.new; Other.new; Valid.new',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['app/models/valid.rb'] });
+    expect(result.stderr).toContain('Dynamic autoload path');
+  });
+
   it('invalidates a missing constant lookup when a declaration changes', () => {
     const source = { 'app/models/client.rb': 'class Client; def run; Target.call; end; end', 'app/services/target.rb': 'class Wrong; end' };
     const initial = scan(source, ['app/models/client.rb']);

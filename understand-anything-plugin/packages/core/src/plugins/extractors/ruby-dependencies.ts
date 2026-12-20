@@ -41,11 +41,11 @@ function constant(node: Node): string | undefined {
 }
 
 function staticPath(node: Node): string | undefined {
-  const value = literal(node);
+  const value = node.type === "string" ? literal(node) : undefined;
   if (value !== undefined) return value;
   if (node.type !== "call" || node.childForFieldName("method")?.text !== "join") return undefined;
   if (!["Rails.root", "config.root", "root"].includes(node.childForFieldName("receiver")?.text ?? "")) return undefined;
-  const args = node.childForFieldName("arguments")?.namedChildren.map(literal) ?? [];
+  const args = node.childForFieldName("arguments")?.namedChildren.map(part => part.type === "string" ? literal(part) : undefined) ?? [];
   return args.length > 0 && args.every(part => part !== undefined) ? args.join("/") : undefined;
 }
 

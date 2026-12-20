@@ -115,6 +115,27 @@ first.inflector = custom`);
     parser.delete();
   });
 
+  it("accepts only literal string autoload paths and join segments", () => {
+    const { tree, parser, root } = parse(`ROOT = 'actual'
+loader = Zeitwerk::Loader.new
+loader.push_dir(ROOT)
+config.autoload_paths << Rails.root.join(ROOT)
+config.autoload_paths << Rails.root.join('prefix', ROOT)
+loader.push_dir(:extras)
+loader.push_dir('literal')
+config.autoload_paths << Rails.root.join('literal', 'nested')`);
+    const analysis = extractor.extractStructure(root);
+    expect(analysis.ruby.loadPaths.map(entry => entry.path)).toEqual(["literal", "literal/nested"]);
+    expect(analysis.ruby.diagnostics).toEqual([
+      "Dynamic autoload path at line 3",
+      "Dynamic autoload path at line 4",
+      "Dynamic autoload path at line 5",
+      "Dynamic autoload path at line 6",
+    ]);
+    tree.delete();
+    parser.delete();
+  });
+
   it("does not infer loader identities from dynamic construction, reassignment or cyclic aliases", () => {
     const { tree, parser, root } = parse(`loader = build_loader()
 loader.push_dir('dynamic')
