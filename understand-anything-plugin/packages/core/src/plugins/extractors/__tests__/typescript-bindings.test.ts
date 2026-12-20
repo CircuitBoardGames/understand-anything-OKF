@@ -5,21 +5,26 @@ import { createTypeScriptBindings } from "../typescript-bindings.js";
 
 const require = createRequire(import.meta.url);
 let language: Language;
+let javascript: Language;
 beforeAll(async () => {
   await Parser.init();
   language = await Language.load(require.resolve("tree-sitter-typescript/tree-sitter-typescript.wasm"));
+  javascript = await Language.load(require.resolve("tree-sitter-javascript/tree-sitter-javascript.wasm"));
 });
 
-function wrapperRoles(source: string): boolean[] {
+function wrapperRoles(source: string, callee?: string, grammar = language): boolean[] {
   const parser = new Parser();
-  parser.setLanguage(language);
+  parser.setLanguage(grammar);
   const tree = parser.parse(source)!;
   try {
     expect(tree.rootNode.hasError).toBe(false);
     const bindings = createTypeScriptBindings(tree.rootNode);
-    return tree.rootNode.descendantsOfType("variable_declarator")
-      .filter(node => node.childForFieldName("name")?.text === "Card")
-      .map(node => bindings.isReactWrapper(node.childForFieldName("value")?.childForFieldName("function") ?? null));
+    const calls = callee
+      ? tree.rootNode.descendantsOfType("call_expression").filter(node => node.childForFieldName("function")?.text === callee)
+      : tree.rootNode.descendantsOfType("variable_declarator")
+        .filter(node => node.childForFieldName("name")?.text === "Card")
+        .map(node => node.childForFieldName("value"));
+    return calls.map(node => bindings.isReactWrapper(node?.childForFieldName("function") ?? null));
   } finally {
     tree.delete();
     parser.delete();
@@ -70,5 +75,84 @@ function captured() { const Card = cached(() => null); }
 { const cached = unrelated; const Card = cached(() => null); }
 const Card = cached(() => null);`;
     expect(wrapperRoles(source)).toEqual([false, true, false, true]);
+  });
+});
+
+describe.each(["TypeScript", "JavaScript"])("React deferred execution with the real %s grammar", grammarName => {
+  it.each([
+    "let cached = require('react').memo; class Replace { value = (cached = unrelated); } cached = require('react').memo; new Replace(); const Card = cached(() => null);",
+    "let cached = require('react').memo; class Replace { #value = (cached = unrelated); } cached = require('react').memo; new Replace(); const Card = cached(() => null);",
+    "let cached = require('react').memo; class Replace { static = (cached = unrelated); } cached = require('react').memo; new Replace(); const Card = cached(() => null);",
+    "let cached = require('react').memo; const Replace = class { value = (cached = unrelated); }; cached = require('react').memo; new Replace(); const Card = cached(() => null);",
+    "import { memo } from 'react'; const React = require('react'); class Replace { value = (React.memo = unrelated); } React.memo = memo; new Replace(); const Card = React.memo(() => null);",
+    "import { memo } from 'react'; const React = require('react'); const Alias = React; class Replace { value = (Alias.memo = unrelated); } React.memo = memo; new Replace(); const Card = React.memo(() => null);",
+  ])("retains deferred instance-field writes across a subsequent assignment: %s", source => {
+    expect(wrapperRoles(source, undefined, grammarName === "TypeScript" ? language : javascript)).toEqual([false]);
+  });
+
+  it.each([
+    "let cached = require('react').memo; class Replace { static value = (cached = unrelated); } cached = require('react').memo; new Replace(); const Card = cached(() => null);",
+    "let cached = require('react').memo; class Replace { static #value = (cached = unrelated); } cached = require('react').memo; new Replace(); const Card = cached(() => null);",
+    "let cached = require('react').memo; class Replace { static { cached = unrelated; } } cached = require('react').memo; new Replace(); const Card = cached(() => null);",
+    "let cached = require('react').memo; class Replace { [cached = unrelated] = null; } cached = require('react').memo; new Replace(); const Card = cached(() => null);",
+    "let cached = require('react').memo; class Replace { value = ((cached) => { cached = unrelated; })(unrelated); } const Card = cached(() => null);",
+    "let cached = require('react').memo; class Replace { value = (cached = require('react').memo); } const Card = cached(() => null);",
+    "import { memo } from 'react'; const React = require('react'); class Replace { static value = (React.memo = unrelated); } React.memo = memo; new Replace(); const Card = React.memo(() => null);",
+    "import { memo } from 'react'; const React = require('react'); class Replace { [React.memo = unrelated] = null; } React.memo = memo; new Replace(); const Card = React.memo(() => null);",
+  ])("preserves eager static and computed-key evaluation and verified instance writes: %s", source => {
+    expect(wrapperRoles(source, undefined, grammarName === "TypeScript" ? language : javascript)).toEqual([true]);
+  });
+
+  it.each([
+    "while (cached(() => null)) { cached = () => false; }",
+    "for (; cached(() => null);) { cached = () => false; }",
+    "for (;; cached(() => null)) { cached = () => false; }",
+    "do { cached = () => false; } while (cached(() => null));",
+    "for (; cached(() => null); cached = () => false) {}",
+    "while ((cached(() => null), cached = () => false)) {}",
+    "for (; (cached(() => null), cached = () => false);) {}",
+    "for (;; (cached(() => null), cached = () => false)) {}",
+    "for (holder[cached(() => null)] of items) { cached = () => false; }",
+  ])("tracks backedges into every repeated loop region: %s", loop => {
+    const source = `let cached = require('react').memo; ${loop}`;
+    expect(wrapperRoles(source, "cached", grammarName === "TypeScript" ? language : javascript)).toEqual([false]);
+  });
+
+  it.each([
+    "while (cached(() => null)) { cached = require('react').memo; }",
+    "while (cached(() => null)) { let cached = unrelated; cached = other; }",
+    "for (cached(() => null); condition;) { cached = () => false; }",
+    "for (const item of cached(() => null)) { cached = () => false; }",
+    "for (const item in cached(() => null)) { cached = () => false; }",
+  ])("preserves one-time loop setup and verified repeated writes: %s", loop => {
+    const source = `let cached = require('react').memo; ${loop}`;
+    expect(wrapperRoles(source, "cached", grammarName === "TypeScript" ? language : javascript)).toEqual([true]);
+  });
+
+  it.each([
+    ["while (React.memo(() => null)) { React.memo = unrelated; }", false],
+    ["for (;; React.memo(() => null)) { React.memo = unrelated; }", false],
+    ["while (React.memo(() => null)) { React[member] = unrelated; }", false],
+    ["for (React.memo(() => null); condition;) { React.memo = unrelated; }", true],
+    ["for (const item of React.memo(() => null)) { React.memo = unrelated; }", true],
+    ["while (React.memo(() => null)) { React.other = unrelated; }", true],
+  ])("tracks namespace mutations across loop regions: %s", (loop, expected) => {
+    const source = `const React = require('react'); ${loop}`;
+    expect(wrapperRoles(source, "React.memo", grammarName === "TypeScript" ? language : javascript)).toEqual([expected]);
+  });
+});
+
+describe("React namespace write indexing", () => {
+  it.each(["memo", "forwardRef"])("keeps dynamic writes ordered with named %s writes", member => {
+    const prefix = `const React = require('react'); const original = React.${member}; React.other = unrelated;`;
+    const call = `const Card = React.${member}(() => null);`;
+    expect(wrapperRoles(`${prefix} React[member] = unrelated; React.${member} = original; ${call}`)).toEqual([true]);
+    expect(wrapperRoles(`${prefix} React.${member} = original; React[member] = unrelated; ${call}`)).toEqual([false]);
+    expect(wrapperRoles(`${prefix} React.other = original; React[member] = unrelated; ${call}`)).toEqual([false]);
+  });
+
+  it("separates writes to known React members", () => {
+    expect(wrapperRoles("const React = require('react'); React.forwardRef = unrelated; const Card = React.memo(() => null);")).toEqual([true]);
+    expect(wrapperRoles("const React = require('react'); React.memo = unrelated; const Card = React.forwardRef(() => null);")).toEqual([true]);
   });
 });

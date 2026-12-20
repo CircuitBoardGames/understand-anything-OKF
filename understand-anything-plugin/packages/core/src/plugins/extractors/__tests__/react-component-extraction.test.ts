@@ -154,6 +154,19 @@ export const Input = forwarded(() => render());`;
     ]));
   });
 
+  it.each(["Card.js", "Card.jsx", "Card.ts", "Card.tsx"])("retains callback ownership after deferred instance-field writes for %s", filePath => {
+    const source = `let cached = require('react').memo;
+class Replace { value = (cached = unrelated); }
+cached = require('react').memo;
+new Replace();
+export const Card = cached(() => render());`;
+    expect(plugin.analyzeFileStrict(filePath, source).status).toBe("succeeded");
+    const names = plugin.analyzeFile(filePath, source).functions.map(fn => fn.name);
+    expect(names).toContain("Card.arguments[0]");
+    expect(names).not.toContain("Card");
+    expect(plugin.extractCallGraph(filePath, source)).toContainEqual({ caller: "Card.arguments[0]", callee: "render", lineNumber: 5 });
+  });
+
   it.each([
     ["export const Card = memo((props: Props) => <section>{render(props)}</section>);", "Card"],
     ["export const Card = React.memo(React.forwardRef((props: Props, ref) => <section ref={ref}>{render(props)}</section>));", "Card"],

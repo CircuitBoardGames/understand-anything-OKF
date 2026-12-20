@@ -26,6 +26,7 @@ interface Scope {
 }
 
 const FUNCTIONS = new Set(["function_declaration", "generator_function_declaration", "function_expression", "generator_function", "arrow_function", "method_definition"]);
+const CLASS_FIELDS = new Set(["public_field_definition", "field_definition"]);
 const TRANSPARENT_VALUES = new Set(["parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression"]);
 const UNCONDITIONAL_CONTEXTS = new Set(["variable_declarator", "lexical_declaration", "variable_declaration", "expression_statement", "export_statement", "statement_block", "program", "sequence_expression", ...TRANSPARENT_VALUES]);
 const LOOPS = new Set(["for_statement", "for_in_statement", "while_statement", "do_statement"]);
@@ -52,15 +53,18 @@ function bindingNames(pattern: Node | null): string[] {
 
 export function createTypeScriptBindings(root: Node) {
   const scopes = new Map<number, Scope>();
+  const executionScopes = new Map<number, Node>();
   const declare = (scope: Scope, name: string, declaration: Node): void => {
     if (!scope.bindings.has(name)) scope.bindings.set(name, { declaration, writes: [] });
   };
-  const walk = (node: Node, inherited: Scope): void => {
+  const walk = (node: Node, inherited: Scope, inheritedExecution: Node): void => {
     if (["function_declaration", "generator_function_declaration", "class_declaration"].includes(node.type)) {
       const name = node.childForFieldName("name");
       if (name) declare(inherited, name.text, node);
     }
     const functionScope = FUNCTIONS.has(node.type);
+    const execution = functionScope ? node : inheritedExecution;
+    executionScopes.set(node.id, execution);
     const scope = node !== root && (functionScope || ["statement_block", "switch_body", "catch_clause", "for_statement", "for_in_statement"].includes(node.type))
       ? { parent: inherited, functionScope, bindings: new Map<string, Binding>() } : inherited;
     scopes.set(node.id, scope);
@@ -103,9 +107,11 @@ export function createTypeScriptBindings(root: Node) {
         }
       }
     }
-    for (const child of node.namedChildren) walk(child, scope);
+    const deferredValue = CLASS_FIELDS.has(node.type) && !node.children.some(child => child.type === "static")
+      ? node.childForFieldName("value") : null;
+    for (const child of node.namedChildren) walk(child, scope, child.id === deferredValue?.id ? child : execution);
   };
-  walk(root, { functionScope: true, bindings: new Map() });
+  walk(root, { functionScope: true, bindings: new Map() }, root);
   const lookup = (name: string, node: Node): Binding | undefined => {
     let scope = scopes.get(node.id);
     while (scope) {
@@ -127,12 +133,16 @@ export function createTypeScriptBindings(root: Node) {
     return global;
   };
   const propertyWrites: PropertyWrite[] = [];
+  const writtenBindings = new Set<Binding>();
   const recordWrite = (target: Node | null, write: Write): void => {
     if (!target) return;
     if (["identifier", "shorthand_property_identifier_pattern"].includes(target.type)) {
       const binding = valueBinding(target.text, target);
       if (write.node.type === "variable_declarator" && binding.declaration?.id === write.node.id) binding.initializer = write;
-      else binding.writes.push(write);
+      else {
+        binding.writes.push(write);
+        writtenBindings.add(binding);
+      }
     } else if (["member_expression", "subscript_expression"].includes(target.type)) {
       const object = target.childForFieldName("object");
       if (object) propertyWrites.push({ ...write, object, property: propertyName(target.childForFieldName("property") ?? target.childForFieldName("index")) });
@@ -164,17 +174,29 @@ export function createTypeScriptBindings(root: Node) {
     for (const child of node.namedChildren) collectWrites(child);
   };
   collectWrites(root);
-  const executionScope = (node: Node): Scope | undefined => {
-    let scope = scopes.get(node.id);
-    while (scope && !scope.functionScope) scope = scope.parent;
-    return scope;
+  const byPosition = (left: Write, right: Write): number => left.node.endIndex - right.node.endIndex;
+  for (const binding of writtenBindings) binding.writes.sort(byPosition);
+  const propertyWritesByName = new Map<string, PropertyWrite[]>([...WRAPPERS].map(member => [member, []]));
+  for (const write of propertyWrites.sort(byPosition)) {
+    if (write.property === undefined) {
+      for (const writes of propertyWritesByName.values()) writes.push(write);
+    } else {
+      propertyWritesByName.get(write.property)?.push(write);
+    }
+  }
+  const executionScope = (node: Node): Node | undefined => executionScopes.get(node.id);
+  const inRepeatedRegion = (loop: Node, node: Node): boolean => {
+    const fields = loop.type === "for_in_statement" ? ["left", "body"] : ["condition", "increment", "body"];
+    return fields.some(field => {
+      const region = loop.childForFieldName(field);
+      return region !== null && region.startIndex <= node.startIndex && node.endIndex <= region.endIndex;
+    });
   };
   const precedes = (write: Write, read: Node): boolean => {
     if (executionScope(write.node) !== executionScope(read) || write.node.endIndex <= read.startIndex) return true;
-    for (let ancestor: Node | null = write.node; ancestor && !FUNCTIONS.has(ancestor.type); ancestor = ancestor.parent) {
+    for (let ancestor: Node | null = write.node; ancestor && executionScope(ancestor) === executionScope(write.node); ancestor = ancestor.parent) {
       if (!LOOPS.has(ancestor.type)) continue;
-      const body = ancestor.childForFieldName("body");
-      if (body && body.startIndex <= read.startIndex && read.endIndex <= body.endIndex) return true;
+      if (inRepeatedRegion(ancestor, read) && (write.node.id === ancestor.id || inRepeatedRegion(ancestor, write.node))) return true;
     }
     return false;
   };
@@ -204,7 +226,7 @@ export function createTypeScriptBindings(root: Node) {
   const applyWrites = (initial: Roles, writes: Write[], read: Node): Roles => {
     let roles = initial;
     let deferred: Roles = new Set();
-    for (const write of [...writes].sort((left, right) => left.node.endIndex - right.node.endIndex)) {
+    for (const write of writes) {
       if (!precedes(write, read)) continue;
       const written = writtenRoles(write);
       if (executionScope(write.node) !== executionScope(read)) deferred = merge(deferred, written);
@@ -239,8 +261,8 @@ export function createTypeScriptBindings(root: Node) {
     resolving.add(read.id);
     let roles: Roles = new Set([member]);
     let deferred: Roles = new Set();
-    for (const write of [...propertyWrites].sort((left, right) => left.node.endIndex - right.node.endIndex)) {
-      if ((write.property !== undefined && write.property !== member) || !precedes(write, read)) continue;
+    for (const write of propertyWritesByName.get(member)!) {
+      if (!precedes(write, read)) continue;
       const objects = valueRoles(write.object);
       if (!objects.has("namespace")) continue;
       const written = writtenRoles(write);
