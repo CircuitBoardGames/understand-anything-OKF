@@ -50,6 +50,7 @@ function staticPath(node: Node): string | undefined {
 }
 
 export function extractRubyDependencies(root: Node): RubyDependencies {
+  if (root.hasError) throw new SyntaxError("Ruby parse failed: syntax errors or missing tokens");
   const output: RubyDependencies = { definitions: [], references: [], associations: [], requires: [], loadPaths: [], inflections: [], unresolvedLoaders: [], acronyms: [], diagnostics: [] };
   const loaderIdentity = rubyLoaderBindings(root);
   const definitions = new Set<string>();

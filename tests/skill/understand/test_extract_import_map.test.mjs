@@ -3875,6 +3875,33 @@ describe('extract-import-map.mjs — per-file failure resilience', () => {
     }
   });
 
+  it.each([false, true])('retains successful imports and excludes malformed Ruby declarations from a warm index (selected=%s)', selected => {
+    const source = {
+      'app/models/ghost.rb': 'class Ghost; end',
+      'app/models/account.rb': 'class Account; end',
+      'app/controllers/client.rb': 'class Client; def run; Ghost.new; Account.new; end; end',
+      'main.cjs': "require('./helper.cjs');",
+      'helper.cjs': 'module.exports = 1;',
+    };
+    projectRoot = setupTree(source);
+    const input = { projectRoot, files: Object.keys(source).map(path => ({ path, language: path.endsWith('.rb') ? 'ruby' : 'javascript', fileCategory: 'code' })),
+      ...(selected ? { analysisPaths: ['app/controllers/client.rb', 'main.cjs'] } : {}) };
+    const initial = runScript(projectRoot, input);
+    expect(initial.status, initial.stderr).toBe(0);
+    expect(initial.output.importMap['app/controllers/client.rb']).toEqual(['app/models/account.rb', 'app/models/ghost.rb']);
+    writeFileSync(join(projectRoot, 'app/models/ghost.rb'), 'class Ghost; end\nclass Broken <');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = runScript(projectRoot, input);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output.scriptCompleted).toBe(true);
+      expect(result.output.failures).toEqual([{ path: 'app/models/ghost.rb', stage: 'file-analyze', message: expect.stringContaining('Ruby parse failed') }]);
+      expect(result.output.importMap['app/controllers/client.rb']).toEqual(['app/models/account.rb']);
+      expect(result.output.importMap['main.cjs']).toEqual(['helper.cjs']);
+      if (!selected) expect(result.output.importMap['app/models/ghost.rb']).toEqual([]);
+      expect(result.stderr).toContain('app/models/ghost.rb');
+    }
+  });
+
   it('continues processing when a file is missing from disk', () => {
     // Build a project with one real file and one declared-but-missing file.
     // The missing file is still in the input list (the project-scanner

@@ -35,6 +35,14 @@ describe("RubyExtractor", () => {
     expect(extractor.languageIds).toEqual(["ruby"]);
   });
 
+  it.each(["class Ghost; end\nclass Broken <", "class Ghost\n  def run\n"])("rejects recovered syntax errors before returning Ruby dependency facts: %s", source => {
+    const { tree, parser, root } = parse(source);
+    expect(root.hasError).toBe(true);
+    expect(() => extractor.extractStructure(root)).toThrow(/Ruby parse failed/);
+    tree.delete();
+    parser.delete();
+  });
+
   it("extracts lexical autoload facts and literal dependencies from the Ruby AST", () => {
     const { tree, parser, root } = parse(`module Admin
   class PartnersController < ApplicationController

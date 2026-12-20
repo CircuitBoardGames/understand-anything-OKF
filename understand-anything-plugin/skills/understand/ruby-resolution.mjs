@@ -20,6 +20,8 @@ function constantName(path, inflections, acronyms, project, loader) {
 export async function buildRubyContext(projectRoot, files, runtime) {
   const rubyFiles = files.filter(file => file.language === 'ruby' && file.fileCategory === 'code');
   const rubyAnalyses = new Map();
+  const rubyFailures = [];
+  const rubyFailedPaths = new Set();
   const rubyConstantIndex = new Map();
   const rubyProjects = new Map();
   const rubyInflections = new Map();
@@ -37,7 +39,19 @@ export async function buildRubyContext(projectRoot, files, runtime) {
     const project = nearest(file.path, projectRoots) ?? '';
     rubyProjects.set(file.path, project);
     const content = readFileSync(join(projectRoot, file.path), 'utf8');
-    const { analysis } = await runtime.analyze(file, content, failure => { throw new Error(`${file.path}: ${failure.message}`); });
+    const diagnostics = [];
+    const { analysis, structureOutcome, callGraphOutcome } = await runtime.analyze(file, content, failure => diagnostics.push(failure));
+    const failed = structureOutcome === 'failed' || callGraphOutcome === 'failed';
+    if (failed !== (diagnostics.length > 0)) throw new Error(`Ruby analysis outcome and diagnostics disagree for ${file.path}`);
+    if (failed) {
+      const message = diagnostics.map(diagnostic => diagnostic.message).join('; ');
+      if (!message.trim()) throw new Error(`Ruby analysis failure has no diagnostic for ${file.path}`);
+      rubyFailures.push({ path: file.path, stage: 'file-analyze', message });
+      rubyFailedPaths.add(file.path);
+      process.stderr.write(`Warning: extract-import-map: import resolution failed for ${file.path} (${message})\n`);
+      continue;
+    }
+    if (structureOutcome !== 'succeeded') throw new Error(`Ruby structural analysis did not complete for ${file.path}`);
     const ruby = analysis?.ruby;
     if (!ruby) throw new Error(`Ruby structural metadata missing for ${file.path}`);
     rubyAnalyses.set(file.path, ruby);
@@ -83,6 +97,7 @@ export async function buildRubyContext(projectRoot, files, runtime) {
     }
   }
   for (const file of rubyFiles) {
+    if (rubyFailedPaths.has(file.path)) continue;
     const root = nearest(file.path, roots);
     if (root === undefined) continue;
     const { project, namespace, loader, ambiguous } = roots.get(root);
@@ -100,7 +115,7 @@ export async function buildRubyContext(projectRoot, files, runtime) {
     paths.sort();
     if (paths.length > 1) process.stderr.write(`Warning: extract-import-map: ambiguous Ruby constant ${key.split('\0')[1]}: ${paths.join(', ')}\n`);
   }
-  return { rubyAnalyses, rubyConstantIndex, rubyProjects, rubyInflections, rubyAcronyms };
+  return { rubyAnalyses, rubyFailures, rubyFailedPaths, rubyConstantIndex, rubyProjects, rubyInflections, rubyAcronyms };
 }
 
 export function resolveRubyDependencies(file, ruby, ctx) {

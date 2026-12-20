@@ -2800,6 +2800,7 @@ async function main() {
   failures.push(...ctx.failures);
   if (treeSitterReady && analysisFiles.some(file => file.language === 'ruby')) {
     Object.assign(ctx, await buildRubyContext(projectRoot, files, runtime));
+    failures.push(...ctx.rubyFailures);
   }
   if (treeSitterReady) {
     ctx.csharp = await buildCSharpAnalysisContext(projectRoot, files, runtime);
@@ -2826,6 +2827,11 @@ async function main() {
     }
 
     if (!treeSitterReady) {
+      importMap[path] = [];
+      continue;
+    }
+
+    if (file.language === 'ruby' && ctx.rubyFailedPaths.has(path)) {
       importMap[path] = [];
       continue;
     }
