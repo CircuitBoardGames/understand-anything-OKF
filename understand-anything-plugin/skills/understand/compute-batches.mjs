@@ -55,6 +55,7 @@ import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
 import {
   archiveBatchArtifacts, captureAnalysisIdentity, readAnalysisConfiguration, readAnalysisRun, stableDigest, writeCheckpointJson,
 } from './analysis-resume.mjs';
+import { assertScanResult } from './scan-result-contract.mjs';
 
 import Graph from 'graphology';
 import louvain from 'graphology-communities-louvain';
@@ -445,7 +446,7 @@ async function main() {
     process.exit(1);
   }
 
-  const scan = JSON.parse(readFileSync(scanPath, 'utf-8'));
+  const scan = assertScanResult(JSON.parse(readFileSync(scanPath, 'utf-8')));
   const outPath = outputPath ?? join(uaDir, 'intermediate', 'batches.json');
   const intermediate = dirname(outPath);
   const planPath = join(uaDir, 'intermediate', 'incremental-plan.json');

@@ -1432,6 +1432,49 @@ describe('edges from unchanged files into reanalyzed files', () => {
 });
 
 describe('prepare-incremental.mjs', () => {
+  it.each(['namespace', 'project-reference', 'delete', 'rename', 'documentation'])('refreshes complete C# namespace metadata after a %s update', operation => {
+    const { root, baseCommit } = setupRepository({
+      'App/App.csproj': '<Project><ItemGroup><ProjectReference Include="../Lib/Lib.csproj" /></ItemGroup></Project>',
+      'App/Consumer.cs': 'using Shared; public class Consumer { private Provider value; }\n',
+      'Lib/Lib.csproj': '<Project />',
+      'Lib/Provider.cs': 'namespace Shared; public class Provider {}\n',
+      'README.md': '# Application\nRelease one.\n',
+      'stable/a.ts': 'export const value = 1;\n',
+      'stable/b.ts': 'export const value = 2;\n',
+      'stable/c.ts': 'export const value = 3;\n',
+    });
+    const initial = prepare(root, baseCommit).scan;
+    const [namespaceId] = Object.entries(initial.csharpNamespaces).find(([, namespace]) => namespace.name === 'Shared');
+    expect(initial.csharpNamespaces[namespaceId]).toEqual({
+      name: 'Shared', projectPath: 'Lib/Lib.csproj', declaringFiles: ['Lib/Provider.cs'],
+    });
+    expect(initial.namespaceImportMap['App/Consumer.cs']).toContain(namespaceId);
+    if (operation === 'namespace') writeProjectFile(root, 'Lib/Provider.cs', 'namespace Updated; public class Provider {}\n');
+    else if (operation === 'project-reference') writeProjectFile(root, 'App/App.csproj', '<Project />');
+    else if (operation === 'delete') unlinkSync(join(root, 'Lib/Provider.cs'));
+    else if (operation === 'rename') renameSync(join(root, 'Lib/Provider.cs'), join(root, 'Lib/Renamed.cs'));
+    else writeProjectFile(root, 'README.md', '# Application\nRelease two.\n');
+    commit(root, `change ${operation}`);
+    const { plan, scan } = prepare(root, baseCommit);
+    expect(Object.keys(scan.namespaceImportMap).sort()).toEqual(scan.files.map(file => file.path).sort());
+    if (operation === 'documentation') {
+      expect(plan.importMapRefreshPaths).toEqual(['README.md']);
+      expect(scan.namespaceImportMap).toEqual(initial.namespaceImportMap);
+      expect(scan.csharpNamespaces).toEqual(initial.csharpNamespaces);
+    } else {
+      expect(plan.importMapRefreshPaths).toEqual(scan.files.map(file => file.path).sort());
+      if (operation === 'rename') {
+        expect(scan.namespaceImportMap['App/Consumer.cs']).toContain(namespaceId);
+        expect(scan.csharpNamespaces[namespaceId].declaringFiles).toEqual(['Lib/Renamed.cs']);
+        expect(scan.namespaceImportMap).not.toHaveProperty('Lib/Provider.cs');
+        expect(scan.importMap['App/Consumer.cs']).toEqual(['Lib/Renamed.cs']);
+      } else {
+        expect(scan.namespaceImportMap['App/Consumer.cs']).not.toContain(namespaceId);
+        if (operation !== 'project-reference') expect(scan.csharpNamespaces).not.toHaveProperty(namespaceId);
+      }
+    }
+  }, 90_000);
+
   it.each(['architecture', 'tour'])('dispatches a pending %s phase alongside a new source edit', stage => {
     const f = symbolFixture(2);
     const graph = JSON.parse(f.persisted()[0]);

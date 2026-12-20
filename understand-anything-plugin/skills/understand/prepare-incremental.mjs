@@ -40,6 +40,7 @@ import { randomUUID } from 'node:crypto';
 import { AnalysisReportSchema } from '../../packages/core/dist/schema.js';
 import { indexIncrementalGraph } from './incremental-graph-context.mjs';
 import { assertAnalysisInputs, captureAnalysisIdentity, readAnalysisConfiguration, stableDigest } from './analysis-resume.mjs';
+import { assertScanResult } from './scan-result-contract.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(__dirname, '../..');
@@ -429,12 +430,13 @@ function refreshImportMap({ projectRoot, intermediateDir, previousScan, currentS
     const candidate = Object.hasOwn(selective, path)
       ? selective[path]
       : previousScan?.importMap?.[path];
-    importMap[path] = Array.isArray(candidate)
-      ? sorted(candidate.filter(target => typeof target === 'string' && currentPaths.has(target)))
-      : [];
+    if (!Array.isArray(candidate)) throw new Error(`Import extraction omitted required inventory entry: ${path}`);
+    importMap[path] = sorted(candidate.filter(target => typeof target === 'string' && currentPaths.has(target)));
   }
   return {
     importMap,
+    namespaceImportMap: extraction.namespaceImportMap,
+    csharpNamespaces: extraction.csharpNamespaces,
     failures: failures.map(failure => ({ stage: 'structure', filePath: failure.path, message: `Import extraction: ${failure.message}`.trim() })),
   };
 }
@@ -687,7 +689,7 @@ async function main() {
   const importAnalysisPaths = importResolutionContextChanged
     ? currentInventory
     : sorted([...currentChangedPaths, ...missingImportEntries]);
-  const { importMap, failures: importFailures } = refreshImportMap({
+  const { importMap, namespaceImportMap, csharpNamespaces, failures: importFailures } = refreshImportMap({
     projectRoot,
     intermediateDir,
     previousScan: baselineScan,
@@ -711,14 +713,19 @@ async function main() {
     filteredByIgnore: currentScan.filteredByIgnore,
     estimatedComplexity: currentScan.estimatedComplexity,
     importMap,
+    ...(namespaceImportMap === undefined ? {} : { namespaceImportMap }),
+    ...(csharpNamespaces === undefined ? {} : { csharpNamespaces }),
     importFailures: importFailures.map(failure => ({ path: failure.filePath, stage: 'file-analyze', message: failure.message })),
   };
   delete refreshedScan.scriptCompleted;
   delete refreshedScan.stats;
+  if (namespaceImportMap === undefined) delete refreshedScan.namespaceImportMap;
+  if (csharpNamespaces === undefined) delete refreshedScan.csharpNamespaces;
   if (!Object.hasOwn(refreshedScan, 'name')) refreshedScan.name = basename(projectRoot);
   if (!Object.hasOwn(refreshedScan, 'description')) refreshedScan.description = 'No description available';
   if (!Array.isArray(refreshedScan.languages)) refreshedScan.languages = [];
   if (!Array.isArray(refreshedScan.frameworks)) refreshedScan.frameworks = [];
+  assertScanResult(refreshedScan);
 
   // Generated-only commits intentionally keep every baseline artifact tied to
   // the last analyzed source commit. Other zero-token paths still refresh the
