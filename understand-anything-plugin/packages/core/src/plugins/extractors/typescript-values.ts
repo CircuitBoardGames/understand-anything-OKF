@@ -52,8 +52,7 @@ export function extractValueFunctions(declaration: Node, bindings: TypeScriptBin
         }
       } else if (node.type === "call_expression" || node.type === "new_expression") {
         const callee = node.childForFieldName("function");
-        const calleeName = callee?.type === "member_expression" ? callee.childForFieldName("property")?.text : callee?.text;
-        const component = node.type === "call_expression" && ["memo", "forwardRef"].includes(calleeName ?? "");
+        const component = node.type === "call_expression" && bindings.isReactWrapper(callee);
         const args = node.childForFieldName("arguments")?.namedChildren.filter(child => child.type !== "comment") ?? [];
         for (const [index, arg] of args.entries()) {
           const aliasesBinding = bound && component && index === 0;

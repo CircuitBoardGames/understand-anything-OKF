@@ -384,12 +384,14 @@ export class TypeScriptExtractor implements LanguageExtractor {
   private extractClass(
     node: TreeSitterNode,
     classes: StructuralAnalysis["classes"],
+    anonymousName?: string,
   ): void {
     const nameNode = node.children.find(
       (c) =>
         c.type === "type_identifier" || c.type === "identifier",
     );
-    if (!nameNode) return;
+    const name = nameNode?.text ?? anonymousName;
+    if (!name) return;
 
     const methods: string[] = [];
     const properties: string[] = [];
@@ -423,7 +425,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
     }
 
     classes.push({
-      name: nameNode.text,
+      name,
       lineRange: [
         node.startPosition.row + 1,
         node.endPosition.row + 1,
@@ -500,6 +502,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
     const value = node.childForFieldName("value");
     if (value && !["generator_function", "function_declaration", "class_declaration"].includes(value.type)) {
       this.extractVariableDeclarations(node, functions, bindings);
+      if (value.type === "class") this.extractClass(value, classes, "default");
       if (!exportedNames.has("default")) {
         exports.push({ name: "default", lineNumber: node.startPosition.row + 1, isDefault: true });
         exportedNames.add("default");

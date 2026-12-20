@@ -6,6 +6,31 @@ beforeAll(async () => { await plugin.init(); });
 
 describe("React component extraction", () => {
   it.each([
+    ["export default function named() {}", ["named"], [], ["named"]],
+    ["export default function () {}", ["default"], [], ["default"]],
+    ["export default class Named {}", [], ["Named"], ["default"]],
+    ["export default class {}", [], ["default"], ["default"]],
+    ["export default 42;", [], [], ["default"]],
+  ])("retains default export identity without duplicates: %s", (source, functions, classes, exports) => {
+    const analysis = plugin.analyzeFile("module.ts", source as string);
+    expect(analysis.functions.map(fn => fn.name)).toEqual(functions);
+    expect(analysis.classes.map(cls => cls.name)).toEqual(classes);
+    expect(analysis.exports.map(exported => exported.name)).toEqual(exports);
+  });
+
+  it.each([
+    ["import { memo as cached } from 'react'; export const Card = cached(() => <div/>);", "Card"],
+    ["import * as R from 'react'; export const Card = R.forwardRef(() => <div/>);", "Card"],
+    ["const { memo: cached } = require('react'); export const Card = cached(() => <div/>);", "Card"],
+    ["import { memo } from 'other'; export const Card = memo(() => <div/>);", "Card.arguments[0]"],
+    ["import Other from 'other'; export const Card = Other.memo(() => <div/>);", "Card.arguments[0]"],
+    ["const memo = custom; export const Card = memo(() => <div/>);", "Card.arguments[0]"],
+    ["const React = custom; export const Card = React.memo(() => <div/>);", "Card.arguments[0]"],
+  ])("uses wrapper bindings to establish identity: %s", (source, name) => {
+    expect(plugin.analyzeFile("Card.tsx", source).functions.map(fn => fn.name)).toEqual([name]);
+  });
+
+  it.each([
     ["export const Card = memo((props: Props) => <section>{render(props)}</section>);", "Card"],
     ["export const Card = React.memo(React.forwardRef((props: Props, ref) => <section ref={ref}>{render(props)}</section>));", "Card"],
     ["export default memo((props: Props) => <section>{render(props)}</section>);", "default"],
