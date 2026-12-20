@@ -283,6 +283,52 @@ class MyClass:
   // ---- Imports ----
 
   describe("extractStructure - imports", () => {
+    it("extracts lazy imports at every nesting level in source order", () => {
+      const { tree, parser, root } = parse(`import os
+if TYPE_CHECKING:
+    from package import typing_support as support
+def outer():
+    import package.lazy as lazy
+    def inner():
+        from .nested import value
+    try:
+        from package.fast import run
+    except ImportError:
+        from package.slow import run
+    with context():
+        import package.contextual
+    for item in items:
+        import package.loop
+class Client:
+    import package.class_scope
+    async def load(self):
+        from ..shared import model
+        return model
+text = "import imaginary"
+# from imaginary import missing
+`);
+      expect(root.hasError).toBe(false);
+      const result = extractor.extractStructure(root);
+
+      expect(result.imports).toEqual([
+        { source: "os", specifiers: ["os"], lineNumber: 1 },
+        { source: "package", specifiers: ["typing_support"], lineNumber: 3 },
+        { source: "package.lazy", specifiers: ["lazy"], lineNumber: 5 },
+        { source: ".nested", specifiers: ["value"], lineNumber: 7 },
+        { source: "package.fast", specifiers: ["run"], lineNumber: 9 },
+        { source: "package.slow", specifiers: ["run"], lineNumber: 11 },
+        { source: "package.contextual", specifiers: ["package.contextual"], lineNumber: 13 },
+        { source: "package.loop", specifiers: ["package.loop"], lineNumber: 15 },
+        { source: "package.class_scope", specifiers: ["package.class_scope"], lineNumber: 17 },
+        { source: "..shared", specifiers: ["model"], lineNumber: 19 },
+      ]);
+      expect(result.functions.map(fn => fn.name)).toEqual(["outer"]);
+      expect(result.exports.map(entry => entry.name)).toEqual(["outer", "Client"]);
+
+      tree.delete();
+      parser.delete();
+    });
+
     it("extracts simple import statements", () => {
       const { tree, parser, root } = parse(`
 import os
