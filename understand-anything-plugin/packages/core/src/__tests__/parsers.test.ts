@@ -100,10 +100,9 @@ describe("YAMLConfigParser", () => {
     expect(result.sections!.map(s => s.name)).toContain("services");
   });
 
-  it("handles invalid YAML gracefully", () => {
+  it("rejects invalid YAML with its source filename", () => {
     const content = "invalid: yaml: content: [[[";
-    const result = parser.analyzeFile("broken.yaml", content);
-    expect(result.sections).toBeDefined();
+    expect(() => parser.analyzeFile("broken.yaml", content)).toThrow(/broken\.yaml/);
   });
 
   it("declares yaml-flavored special formats so the registry can route them here", () => {
