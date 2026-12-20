@@ -239,6 +239,67 @@ describe('extract-import-map.mjs — Rails and Zeitwerk', () => {
     expect(result.output.importMap).toEqual({ 'client.rb': ['lib/shared/logger.rb', 'support.rb'] });
   });
 
+  it.each([false, true])('keeps Zeitwerk inflections attached to their loader roots (reverse=%s)', reverse => {
+    const source = {
+      'loader.rb': `first = Zeitwerk::Loader.new
+first.push_dir('first', namespace: A)
+first.inflector.inflect('api' => 'API')
+second = Zeitwerk::Loader.new
+second.push_dir('second', namespace: B)
+second.inflector.inflect({ 'api' => 'Api' })`,
+      'first/api.rb': 'module A; class API; end; end',
+      'second/api.rb': 'module B; class Api; end; end',
+      'client.rb': 'A::API.new; B::Api.new',
+    };
+    const result = scan(reverse ? Object.fromEntries(Object.entries(source).reverse()) : source, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['first/api.rb', 'second/api.rb'] });
+  });
+
+  it('isolates loader identities across files and reports dynamic inflectors without guessed edges', () => {
+    const result = scan({
+      'first_loader.rb': `loader = Zeitwerk::Loader.new; loader.push_dir('first', namespace: A); loader.inflector.inflect('api' => 'API')`,
+      'second_loader.rb': `loader = Zeitwerk::Loader.new; loader.push_dir('second', namespace: B); loader.inflector.inflect('api' => 'Api')`,
+      'dynamic_loader.rb': `loader = Zeitwerk::Loader.new; loader.push_dir('dynamic', namespace: C); loader.inflector.inflect(mapping)`,
+      'custom_loader.rb': `loader = Zeitwerk::Loader.new; loader.push_dir('custom', namespace: D); loader.inflector = custom_inflector`,
+      'first/api.rb': 'module A; class API; end; end',
+      'second/api.rb': 'module B; class Api; end; end',
+      'dynamic/api.rb': 'module C; class Api; end; end',
+      'custom/api.rb': 'module D; class Api; end; end',
+      'client.rb': 'A::API.new; B::Api.new; C::Api.new; D::Api.new',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['first/api.rb', 'second/api.rb'] });
+    expect(result.stderr).toContain('Dynamic loader inflections');
+    expect(result.stderr).toContain('Dynamic loader inflector');
+  });
+
+  it('resolves loader aliases and keeps Rails inflections separate from independent Zeitwerk loaders', () => {
+    const result = scan({
+      'loader.rb': `loader = Zeitwerk::Loader.new; loader.push_dir('custom', namespace: Custom); configured = loader; configured.inflector.inflect('api' => 'Api')`,
+      'config/initializers/inflections.rb': `ActiveSupport::Inflector.inflections(:en) { |inflect| inflect.acronym 'API' }; Rails.autoloaders.main.inflector.inflect('rest' => 'REST')`,
+      'config/application.rb': `config.autoload_once_paths << Rails.root.join('once'); Rails.autoloaders.once.inflector.inflect('rpc' => 'RPC')`,
+      'custom/api.rb': 'module Custom; class Api; end; end',
+      'app/services/api.rb': 'class API; end',
+      'app/services/rest.rb': 'class REST; end',
+      'once/rpc.rb': 'class RPC; end',
+      'client.rb': 'Custom::Api.new; API.new; REST.new; RPC.new',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['app/services/api.rb', 'app/services/rest.rb', 'custom/api.rb', 'once/rpc.rb'] });
+  });
+
+  it('reports conflicting loader roots instead of choosing an inventory-dependent owner', () => {
+    const result = scan({
+      'loader.rb': `first = Zeitwerk::Loader.new; second = Zeitwerk::Loader.new; first.push_dir('shared', namespace: A); second.push_dir('shared', namespace: B)`,
+      'shared/widget.rb': 'module B; class Widget; end; end',
+      'client.rb': 'B::Widget.new',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': [] });
+    expect(result.stderr).toContain('ambiguous Ruby autoload root shared');
+  });
+
   it('invalidates a missing constant lookup when a declaration changes', () => {
     const source = { 'app/models/client.rb': 'class Client; def run; Target.call; end; end', 'app/services/target.rb': 'class Wrong; end' };
     const initial = scan(source, ['app/models/client.rb']);

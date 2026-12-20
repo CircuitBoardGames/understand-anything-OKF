@@ -86,6 +86,43 @@ text = "Kernel.require_relative 'phantom'"`);
     parser.delete();
   });
 
+  it("retains loader identities for roots, aliases and static inflections", () => {
+    const { tree, parser, root } = parse(`first = Zeitwerk::Loader.new
+first.push_dir('first', namespace: A)
+alias_loader = first
+alias_loader.inflector.inflect('api' => 'API')
+second = Zeitwerk::Loader.new
+second.push_dir('second', namespace: B)
+second.inflector.inflect({ 'api' => 'Api' })
+second.inflector.inflect(mapping)
+first.inflector = custom`);
+    const analysis = extractor.extractStructure(root);
+    const [first, second] = analysis.ruby.loadPaths;
+    expect(first).toEqual({ path: "first", namespace: "A", loader: "root:first" });
+    expect(second).toEqual({ path: "second", namespace: "B", loader: "root:second" });
+    expect(analysis.ruby.inflections).toEqual([[first.loader, "api", "API"], [second.loader, "api", "Api"]]);
+    expect(analysis.ruby.unresolvedLoaders).toEqual([second.loader, first.loader]);
+    expect(analysis.ruby.diagnostics).toEqual(["Dynamic loader inflections at line 8", "Dynamic loader inflector at line 9"]);
+    tree.delete();
+    parser.delete();
+  });
+
+  it("does not infer loader identities from dynamic construction, reassignment or cyclic aliases", () => {
+    const { tree, parser, root } = parse(`loader = build_loader()
+loader.push_dir('dynamic')
+first = second
+second = first
+first.push_dir('cycle')
+reassigned = Zeitwerk::Loader.new
+reassigned = other
+reassigned.push_dir('reassigned')`);
+    const analysis = extractor.extractStructure(root);
+    expect(analysis.ruby.loadPaths).toEqual([]);
+    expect(analysis.ruby.diagnostics).toHaveLength(3);
+    tree.delete();
+    parser.delete();
+  });
+
   // ---- Functions / Methods ----
 
   describe("extractStructure - functions", () => {
