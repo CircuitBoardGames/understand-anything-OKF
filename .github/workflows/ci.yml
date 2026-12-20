@@ -25,17 +25,10 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
-      TMPDIR: ${{ github.workspace }}/.private/validation/tmp
-      TMP: ${{ github.workspace }}/.private/validation/tmp
-      TEMP: ${{ github.workspace }}/.private/validation/tmp
-      GIT_CEILING_DIRECTORIES: ${{ github.workspace }}/.private/validation/tmp
       PYTHONDONTWRITEBYTECODE: '1'
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.private/validation/browsers
     steps:
       - uses: actions/checkout@v7
-
-      - name: Create validation directory
-        shell: bash
-        run: mkdir -p "$TMPDIR"
 
       - uses: pnpm/action-setup@v6
 
@@ -48,6 +41,9 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+
+      - name: Initialize validation directory
+        run: node -e "const fs = require('node:fs'); const path = require('node:path'); const directory = path.join(process.env.GITHUB_WORKSPACE, '.private', 'validation', 'tmp'); fs.mkdirSync(directory, { recursive: true }); fs.appendFileSync(process.env.GITHUB_ENV, ['TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES'].map(name => name + '=' + directory).join('\n') + '\n');"
 
       - name: Install dependencies
         run: pnpm install
@@ -70,15 +66,13 @@ jobs:
       - name: Test skill
         run: pnpm test
 
-      - name: Test dashboard navigation in Chromium
-        shell: bash
+      - name: Install Chromium
         timeout-minutes: 10
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.private/validation/browsers
-        run: |
-          mkdir -p "$TMPDIR"
-          pnpm --filter @understand-anything/dashboard exec playwright install --with-deps chromium
-          pnpm --filter @understand-anything/dashboard test:navigation
+        run: pnpm --filter @understand-anything/dashboard exec playwright install --with-deps chromium
+
+      - name: Test dashboard navigation in Chromium
+        timeout-minutes: 10
+        run: pnpm --filter @understand-anything/dashboard test:navigation
 
       - name: Test Python skill helpers
         run: python -m unittest tests.skill.understand.test_merge_batch_graphs tests.skill.understand.test_merge_subdomain_graphs tests.skill.understand.test_csharp_namespace_graph tests.skill.knowledge.test_parse_knowledge_base -v
