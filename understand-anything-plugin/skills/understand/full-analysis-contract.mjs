@@ -158,15 +158,15 @@ export function validateFullAnalysis(projectRoot, graph) {
   return { ...input, analysis };
 }
 
-export function verifySourceSnapshot(projectRoot, scan, commit, { allowAdvancedHead = false } = {}) {
+export function verifySourceSnapshot(projectRoot, scan, commit, { allowAdvancedHead = false, readOnly = false } = {}) {
   if (typeof scan.contentDigest !== 'string' || !Array.isArray(scan.excludePatterns) || scan.excludeAnalysisData !== true) {
     throw new Error('Scan snapshot is incomplete; rerun project-scanner with --exclude-analysis-data');
   }
   const verificationPath = join(resolveUaDir(projectRoot), 'intermediate', 'publication-scan.json');
-  const scanArgs = [join(dirname(fileURLToPath(import.meta.url)), 'scan-project.mjs'), projectRoot, verificationPath, '--exclude-analysis-data'];
+  const scanArgs = [join(dirname(fileURLToPath(import.meta.url)), 'scan-project.mjs'), projectRoot, readOnly ? '-' : verificationPath, '--exclude-analysis-data'];
   if (scan.excludePatterns.length) scanArgs.push('--exclude', scan.excludePatterns.join(','));
-  execFileSync(process.execPath, scanArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
-  const currentScan = readJson(verificationPath);
+  const output = execFileSync(process.execPath, scanArgs, { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+  const currentScan = readOnly ? JSON.parse(output.toString('utf8')) : readJson(verificationPath);
   if (currentScan.failures.length || currentScan.contentDigest !== scan.contentDigest) {
     throw new Error('Source inventory changed since analysis; graph baseline not published');
   }

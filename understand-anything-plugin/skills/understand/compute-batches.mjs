@@ -24,11 +24,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
-  writeFileSync,
 } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -55,6 +52,9 @@ try {
 }
 const { resolveUaDir } = core;
 import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
+import {
+  archiveBatchArtifacts, captureAnalysisIdentity, readAnalysisConfiguration, readAnalysisRun, stableDigest, writeCheckpointJson,
+} from './analysis-resume.mjs';
 
 import Graph from 'graphology';
 import louvain from 'graphology-communities-louvain';
@@ -396,7 +396,7 @@ async function main() {
 
   const helperOptions = new Map();
   for (const arg of process.argv.slice(3)) {
-    const match = arg.match(/^--(changed-files|scan-result|output)=(.+)$/);
+    const match = arg.match(/^--(changed-files|scan-result|output|analysis-config)=(.+)$/);
     if (!match) {
       process.stderr.write(`Error: compute-batches: invalid option: ${arg}\n`);
       process.exit(1);
@@ -446,6 +446,25 @@ async function main() {
   }
 
   const scan = JSON.parse(readFileSync(scanPath, 'utf-8'));
+  const outPath = outputPath ?? join(uaDir, 'intermediate', 'batches.json');
+  const intermediate = dirname(outPath);
+  const planPath = join(uaDir, 'intermediate', 'incremental-plan.json');
+  const plan = changedFiles && existsSync(planPath) ? JSON.parse(readFileSync(planPath, 'utf8')) : null;
+  const defaultConfigurationPath = join(uaDir, 'intermediate', 'analysis-config.json');
+  const configurationFile = helperOptions.has('analysis-config') ? resolve(helperOptions.get('analysis-config'))
+    : existsSync(defaultConfigurationPath) ? defaultConfigurationPath : plan?.configurationFile ?? null;
+  const configuration = configurationFile ? readAnalysisConfiguration(configurationFile) : plan?.analysisConfiguration ?? {};
+  const context = { ...(plan ? { incrementalRunId: plan.runId, baseCommit: plan.baseCommit } : {}), configurationFile };
+  const inputIdentity = !scanResultValue && resolve(intermediate) === resolve(uaDir, 'intermediate')
+    ? captureAnalysisIdentity(projectRoot, scan, configuration, context) : null;
+  const runPath = join(intermediate, 'analysis-run.json');
+  const previousRun = existsSync(runPath) ? JSON.parse(readFileSync(runPath, 'utf8')) : null;
+  if (inputIdentity && !outputPath && changedFiles && previousRun?.inputIdentity === inputIdentity
+    && previousRun.manifestFile === 'incremental-symbol-retry-batches.json') {
+    readAnalysisRun(projectRoot);
+    process.stderr.write('Resuming the active symbol retry; use prepare-structure.mjs to schedule unfinished batches\n');
+    return;
+  }
   const files = scan.files || [];
   const codeFiles = files.filter(f => f.fileCategory === 'code');
   const nonCodeFiles = files.filter(f => f.fileCategory !== 'code');
@@ -454,7 +473,6 @@ async function main() {
   let semanticCandidates = {};
   if (changedFiles && existsSync(semanticContextPath)) {
     const context = JSON.parse(readFileSync(semanticContextPath, 'utf8'));
-    const plan = JSON.parse(readFileSync(join(uaDir, 'intermediate', 'incremental-plan.json'), 'utf8'));
     if (context.runId !== plan.runId || context.baseCommit !== plan.baseCommit || context.headCommit !== plan.headCommit) {
       throw new Error('Semantic context does not match the incremental plan; rerun prepare-incremental');
     }
@@ -463,6 +481,13 @@ async function main() {
     semanticCandidates = Object.fromEntries(Object.entries(context.candidatesByPath).map(([source, candidates]) => [source,
       candidates.filter(node => currentPaths.has(node.filePath) && !replacedPaths.has(node.filePath)),
     ]));
+  }
+  const selectionDigest = stableDigest({ changedFiles: changedFiles ? [...changedFiles].sort() : null, semanticCandidates });
+  if (inputIdentity && previousRun?.inputIdentity === inputIdentity && previousRun.selectionDigest === selectionDigest
+    && previousRun.manifestFile === basename(outPath)) {
+    readAnalysisRun(projectRoot);
+    process.stderr.write('Resuming the verified batch manifest; use prepare-structure.mjs to schedule unfinished batches\n');
+    return;
   }
 
   process.stderr.write(`Loaded ${files.length} files (${codeFiles.length} code).\n`);
@@ -654,27 +679,26 @@ async function main() {
     batches: finalBatches,
   };
 
-  const outPath = outputPath ?? join(uaDir, 'intermediate', 'batches.json');
-  mkdirSync(dirname(outPath), { recursive: true });
-  const runId = randomUUID();
-  if (changedFiles === null && !outputPath && !scanResultValue) {
-    const intermediate = dirname(outPath);
-    const stale = readdirSync(intermediate).filter(name =>
-      /^batch-.*\.json$/.test(name) || name.startsWith('incremental-')
-      || ['phase-failures.json', 'fingerprint-patch.json', 'assembled-graph.json', 'layers.json', 'tour.json', 'tour.normalized.json', 'code-lessons.normalized.json'].includes(name),
-    );
-    if (stale.length) {
-      const archive = join(uaDir, `.trash-analysis-${runId}`);
-      mkdirSync(archive);
-      for (const name of stale) renameSync(join(intermediate, name), join(archive, name));
-    }
+  mkdirSync(intermediate, { recursive: true });
+  const manifestDigest = createHash('sha256').update(`${JSON.stringify(output, null, 2)}\n`).digest('hex');
+  const resuming = inputIdentity && previousRun?.inputIdentity === inputIdentity
+    && previousRun.manifestDigest === manifestDigest && previousRun.manifestFile === basename(outPath);
+  if (resuming) readAnalysisRun(projectRoot);
+  else if (!scanResultValue && basename(outPath) !== 'incremental-symbol-retry-batches.json'
+    && resolve(intermediate) === resolve(uaDir, 'intermediate')) {
+    archiveBatchArtifacts(intermediate, { full: changedFiles === null });
   }
-  writeFileSync(outPath, JSON.stringify(output, null, 2), 'utf-8');
-  writeFileSync(join(dirname(outPath), 'analysis-run.json'), JSON.stringify({
-    runId,
+  const runId = resuming ? previousRun.runId : randomUUID();
+  writeCheckpointJson(outPath, output);
+  const retainedPath = join(intermediate, 'batch-existing.json');
+  writeCheckpointJson(runPath, {
+    ...(resuming ? previousRun : {}), runId, projectRoot: realpathSync(projectRoot), inputIdentity, configuration, context, selectionDigest,
     manifestFile: basename(outPath),
-    manifestDigest: createHash('sha256').update(readFileSync(outPath)).digest('hex'),
-  }, null, 2));
+    manifestDigest,
+    ...(plan && existsSync(retainedPath) ? { retainedParts: [{ name: 'batch-existing.json',
+      sha256: createHash('sha256').update(readFileSync(retainedPath)).digest('hex') }] } : {}),
+  });
+  if (plan) writeCheckpointJson(planPath, { ...plan, batchRunId: runId });
   const batchSizes = finalBatches.map(b => b.files.length);
   const maxSize = batchSizes.length ? Math.max(...batchSizes) : 0;
   const minSize = batchSizes.length ? Math.min(...batchSizes) : 0;

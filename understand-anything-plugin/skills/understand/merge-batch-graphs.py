@@ -2332,6 +2332,9 @@ def main() -> None:
     full_validator = Path(__file__).resolve().with_name("validate-full-analysis.mjs")
     if not incremental:
         subprocess.run(["node", str(full_validator), str(project_root)], check=True)
+    else:
+        incremental_validator = Path(__file__).resolve().with_name("validate-incremental-batches.mjs")
+        subprocess.run(["node", str(incremental_validator), str(project_root)], check=True)
 
     # Discover batch files, sorted by numeric index (not lexicographic).
     # `batch-existing.json` is the documented incremental baseline and must

@@ -39,6 +39,7 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { AnalysisReportSchema } from '../../packages/core/dist/schema.js';
 import { indexIncrementalGraph } from './incremental-graph-context.mjs';
+import { assertAnalysisInputs, captureAnalysisIdentity, readAnalysisConfiguration, stableDigest } from './analysis-resume.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(__dirname, '../..');
@@ -472,12 +473,16 @@ function pruneExistingGraph(graph, pathsToReplace, importPathsToRefresh = new Se
 function parseArgs(argv) {
   const positionals = [];
   const excludePatterns = [];
+  let configurationPath;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--exclude') {
       const value = argv[++i];
       if (!value || value.startsWith('--')) throw new Error('--exclude requires patterns');
       excludePatterns.push(...value.split(',').map(item => item.trim()).filter(Boolean));
+    } else if (arg === '--analysis-config') {
+      configurationPath = argv[++i];
+      if (!configurationPath || configurationPath.startsWith('--')) throw new Error('--analysis-config requires a JSON file');
     } else if (arg.startsWith('--')) {
       throw new Error(`Unknown option: ${arg}`);
     } else {
@@ -489,13 +494,17 @@ function parseArgs(argv) {
       'Usage: node prepare-incremental.mjs <projectRoot> <baseCommit> [--exclude <patterns>]',
     );
   }
-  return { projectRoot: positionals[0], baseCommit: positionals[1], excludePatterns };
+  return { projectRoot: positionals[0], baseCommit: positionals[1], excludePatterns, configurationPath };
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const projectRoot = realpathSync(args.projectRoot);
   const uaDir = resolveUaDir(projectRoot);
+  const defaultConfigurationPath = join(uaDir, 'intermediate', 'analysis-config.json');
+  const configurationFile = args.configurationPath ? resolve(args.configurationPath)
+    : existsSync(defaultConfigurationPath) ? defaultConfigurationPath : null;
+  const analysisConfiguration = readAnalysisConfiguration(configurationFile);
   recoverAnalysisPublication(uaDir);
   const intermediateDir = join(uaDir, 'intermediate');
   mkdirSync(intermediateDir, { recursive: true });
@@ -530,25 +539,23 @@ async function main() {
   );
   const baselineSnapshotPath = join(intermediateDir, 'incremental-baseline.json');
   const existingSnapshot = readJson(baselineSnapshotPath, null);
-  const baselineScan = existingSnapshot?.baseCommit === baseCommit
+  const snapshotMatches = existingSnapshot?.baseCommit === baseCommit
+    && (!existingSnapshot.projectRoot || existingSnapshot.projectRoot === projectRoot);
+  const baselineScan = snapshotMatches
     ? existingSnapshot.scan
     : oldScan;
-  const baselineGraph = existingSnapshot?.baseCommit === baseCommit && existingSnapshot.graph
+  const baselineGraph = snapshotMatches && existingSnapshot.graph
     ? existingSnapshot.graph
     : graph;
   if (!Array.isArray(baselineGraph.nodes) || !Array.isArray(baselineGraph.edges)) {
     throw new Error('A valid previous graph is required for incremental symbol protection');
   }
-  if (existingSnapshot?.baseCommit !== baseCommit || !existingSnapshot.graph) {
+  if (!snapshotMatches || !existingSnapshot.graph) {
     if (graph?.project?.gitCommitHash && graph.project.gitCommitHash !== baseCommit) {
       throw new Error('Previous graph commit does not match the requested base and no symbol baseline exists; cannot safely retry');
     }
-    atomicWriteJson(baselineSnapshotPath, { baseCommit, scan: baselineScan, graph: baselineGraph });
+    atomicWriteJson(baselineSnapshotPath, { projectRoot, baseCommit, scan: baselineScan, graph: baselineGraph });
   }
-  // A failed prior attempt can leave complete or split analyzer batches behind.
-  // Remove only known internal scratch names before planning the retry so the
-  // merge cannot resurrect deleted nodes from stale output.
-  clearIncrementalScratch(intermediateDir);
 
   const currentScanPath = join(intermediateDir, 'current-scan.json');
   const currentScan = runScan(projectRoot, currentScanPath, args.excludePatterns);
@@ -720,6 +727,8 @@ async function main() {
 
   const plan = {
     runId: randomUUID(),
+    analysisConfiguration,
+    configurationFile,
     baseCommit,
     headCommit,
     action: decision.action,
@@ -736,6 +745,17 @@ async function main() {
     rerunReview: previousAnalysis?.failures.some(failure => failure.stage === 'review') ?? false,
     reason: decision.reason,
   };
+  const inputIdentity = captureAnalysisIdentity(projectRoot, refreshedScan, analysisConfiguration, { baseCommit, configurationFile }, { verify: false });
+  plan.preparationDigest = stableDigest({ inputIdentity, baselineGraph, oldFingerprints, plan: { ...plan, runId: undefined } });
+  const previousPlan = readJson(join(intermediateDir, 'incremental-plan.json'));
+  const previousRun = readJson(join(intermediateDir, 'analysis-run.json'));
+  if (previousPlan?.preparationDigest === plan.preparationDigest && previousRun?.inputIdentity
+    && previousRun.context?.incrementalRunId === previousPlan.runId) {
+    assertAnalysisInputs(projectRoot, previousRun);
+    process.stdout.write(`Resumed incremental plan: ${previousPlan.action}; completed batch checkpoints retained\n`);
+    return;
+  }
+  clearIncrementalScratch(intermediateDir);
   if (importFailures.length) {
     atomicWriteJson(join(intermediateDir, 'incremental-failures.json'), { runId: plan.runId, failures: importFailures });
   }

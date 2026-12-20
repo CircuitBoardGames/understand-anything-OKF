@@ -1,9 +1,11 @@
 import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readJson, validateFullAnalysis } from './full-analysis-contract.mjs';
+import { assertAnalysisInputs, readAnalysisRun } from './analysis-resume.mjs';
 
 const [root, graphPath] = process.argv.slice(2);
 if (!root || process.argv.length > 4) throw new Error('Usage: node validate-full-analysis.mjs <projectRoot> [assembledGraph]');
+assertAnalysisInputs(root, readAnalysisRun(root).run);
 const { analysis, intermediate } = validateFullAnalysis(root, graphPath ? readJson(graphPath) : undefined);
 const manifestPath = join(intermediate, 'analysis-failures.json');
 const temporary = `${manifestPath}.pending-${process.pid}`;

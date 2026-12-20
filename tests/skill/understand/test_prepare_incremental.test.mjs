@@ -1,19 +1,22 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stageAnalysisPublication } from '../../../understand-anything-plugin/packages/core/dist/index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -296,6 +299,7 @@ describe('incremental outgoing semantic context', () => {
       run(process.execPath, [join(skillDir, 'materialize-batch.mjs'), root,
         join(intermediate, `structure-${batch.batchIndex}.json`), annotationsPath,
         join(intermediate, `batch-${batch.batchIndex}.json`)], root);
+      run(process.execPath, [join(skillDir, 'complete-incremental-batch.mjs'), root, String(batch.batchIndex), '1'], root);
     }
     run(python, [mergeScript, root], root);
     const assembled = JSON.parse(readFileSync(join(intermediate, 'assembled-graph.json'), 'utf8'));
@@ -320,6 +324,259 @@ describe('incremental outgoing semantic context', () => {
     prepare(fixture.root, fixture.baseCommit, ['--exclude', 'src/b.ts']);
     expect(fixture.read('incremental-semantic-context.json').candidatesByPath['AGENTS.md']).toEqual([]);
   });
+});
+
+describe('durable incremental batch checkpoints', () => {
+  function fixture() {
+    const files = Object.fromEntries(['guides', 'config'].flatMap(directory =>
+      Array.from({ length: 6 }, (_, index) => [`${directory}/${index}.md`, `# ${directory} ${index}\nRelease one instructions.\n`]),
+    ));
+    for (let index = 0; index < 16; index++) files[`stable/${index}.md`] = `# Reference ${index}\nStable documentation.\n`;
+    const result = setupRepository(files);
+    const intermediate = join(result.root, '.ua', 'intermediate');
+    const changed = Object.keys(files).filter(filename => !filename.startsWith('stable/'));
+    for (const filename of changed) writeProjectFile(result.root, filename, files[filename].replace('Release one', 'Release two'));
+    const headCommit = commit(result.root, 'update release instructions');
+    const read = name => JSON.parse(readFileSync(join(intermediate, name), 'utf8'));
+    const write = (name, value) => writeFileSync(join(intermediate, name), JSON.stringify(value));
+    const persisted = () => ['knowledge-graph.json', 'fingerprints.json', 'meta.json']
+      .map(name => readFileSync(join(result.root, '.ua', name), 'utf8'));
+    const prepareAll = (extra = []) => {
+      prepare(result.root, result.baseCommit, extra);
+      run(process.execPath, [join(skillDir, 'compute-batches.mjs'), result.root,
+        `--changed-files=${join(intermediate, 'changed-files.json')}`], result.root);
+      run(process.execPath, [join(skillDir, 'prepare-structure.mjs'), result.root, '1'], result.root);
+      return read('analysis-schedule.json');
+    };
+    const complete = (batchIndex, { receipt = true, full = false } = {}) => {
+      const structure = read(`structure-${batchIndex}.json`);
+      write(`semantic-${batchIndex}.json`, { nodes: structure.results.map(file => ({
+        id: `document:${file.path}`, summary: readFileSync(join(result.root, file.path), 'utf8').split('\n').slice(1).join(' ').trim(),
+        tags: ['release'], complexity: 'simple',
+      })), edges: [] });
+      const output = run(process.execPath, [join(skillDir, 'materialize-batch.mjs'), result.root,
+        join(intermediate, `structure-${batchIndex}.json`), join(intermediate, `semantic-${batchIndex}.json`),
+        join(intermediate, `batch-${batchIndex}.json`)], result.root);
+      if (receipt) run(process.execPath, [join(skillDir, full ? 'complete-batch.mjs' : 'complete-incremental-batch.mjs'), result.root,
+        String(batchIndex), String(JSON.parse(output.stdout).partCount)], result.root);
+    };
+    return { ...result, intermediate, headCommit, read, write, persisted, prepareAll, complete };
+  }
+
+  it('resumes verified batches after process interruption and publishes only after all receipts exist', () => {
+    const current = fixture();
+    const before = current.persisted();
+    const schedule = current.prepareAll();
+    expect(current.read('incremental-plan.json').action).toBe('ARCHITECTURE_UPDATE');
+    expect(schedule.batches).toHaveLength(2);
+    const completedIndex = schedule.batches[0].batchIndex;
+    current.complete(completedIndex);
+    const status = JSON.parse(run(process.execPath, [join(skillDir, 'analysis-status.mjs'), current.root], current.root).stdout);
+    expect(status).toMatchObject({ status: 'active', mode: 'incremental', completed: [completedIndex] });
+    expect(status.pending).toHaveLength(1);
+    const originalRun = current.read('analysis-run.json');
+    const completedBytes = readFileSync(join(current.intermediate, `batch-${completedIndex}.json`), 'utf8');
+    const incompleteMerge = spawnSync(python, [mergeScript, current.root], { encoding: 'utf8' });
+    expect(incompleteMerge.status).not.toBe(0);
+    expect(incompleteMerge.stderr).toContain('Incremental batches are incomplete');
+    const incompletePublication = spawnSync(process.execPath, [finalizeScript, current.root], { encoding: 'utf8' });
+    expect(incompletePublication.status).not.toBe(0);
+    expect(incompletePublication.stderr).toContain('Incremental batches are incomplete');
+    expect(current.persisted()).toEqual(before);
+    const resumed = current.prepareAll();
+    expect(current.read('analysis-run.json').runId).toBe(originalRun.runId);
+    expect(resumed.completedBatches.map(batch => batch.batchIndex)).toEqual([completedIndex]);
+    expect(resumed.batches).toHaveLength(1);
+    expect(resumed.batches[0].batchIndex).not.toBe(completedIndex);
+    expect(readFileSync(join(current.intermediate, `batch-${completedIndex}.json`), 'utf8')).toBe(completedBytes);
+    current.complete(resumed.batches[0].batchIndex);
+    expect(current.prepareAll().batches).toEqual([]);
+    expect(current.persisted()).toEqual(before);
+    current.write('layers.json', []);
+    current.write('tour.json', []);
+    run(python, [mergeScript, current.root], current.root);
+    run(process.execPath, [finalizeScript, current.root], current.root);
+    const [graph, fingerprints, meta] = current.persisted().map(JSON.parse);
+    expect(graph.analysis.status).toBe('complete');
+    expect(graph.analysis.completedFiles).toHaveLength(28);
+    expect(graph.nodes.filter(node => node.type === 'document')).toHaveLength(12);
+    for (const artifact of [graph.project, fingerprints, meta]) expect(artifact.gitCommitHash).toBe(current.headCommit);
+    expect(JSON.parse(run(process.execPath, [join(skillDir, 'analysis-status.mjs'), current.root], current.root).stdout))
+      .toMatchObject({ status: 'published', mode: 'incremental', pending: [] });
+  }, 90_000);
+
+  it('schedules unreceipted output again without trusting interrupted batch parts', () => {
+    const current = fixture();
+    const schedule = current.prepareAll();
+    current.complete(schedule.batches[0].batchIndex, { receipt: false });
+    const resumed = current.prepareAll();
+    expect(resumed.batches).toHaveLength(2);
+    expect(resumed.completedBatches).toEqual([]);
+    expect(existsSync(join(current.intermediate, `batch-${schedule.batches[0].batchIndex}.json`))).toBe(false);
+  });
+
+  it.each(['changed-output', 'missing-part', 'wrong-run'])('blocks a %s checkpoint without publishing or reporting completion', operation => {
+    const current = fixture();
+    const schedule = current.prepareAll();
+    const batchIndex = schedule.batches[0].batchIndex;
+    current.complete(batchIndex);
+    const before = current.persisted();
+    if (operation === 'changed-output') {
+      const output = current.read(`batch-${batchIndex}.json`);
+      output.nodes[0].summary = 'Changed after receipt';
+      current.write(`batch-${batchIndex}.json`, output);
+    } else if (operation === 'missing-part') unlinkSync(join(current.intermediate, `batch-${batchIndex}.json`));
+    else current.write(`batch-${batchIndex}.complete.json`, { ...current.read(`batch-${batchIndex}.complete.json`), runId: 'other-run' });
+    const resume = spawnSync(process.execPath, [join(skillDir, 'prepare-structure.mjs'), current.root, '1'], { encoding: 'utf8' });
+    expect(resume.status).not.toBe(0);
+    expect(spawnSync(process.execPath, [join(skillDir, 'analysis-status.mjs'), current.root]).status).not.toBe(0);
+    expect(spawnSync(process.execPath, [finalizeScript, current.root]).status).not.toBe(0);
+    expect(current.persisted()).toEqual(before);
+  });
+
+  it.each(['source', 'head', 'configuration', 'exclude'])('starts a new run when %s inputs change', kind => {
+    const current = fixture();
+    const schedule = current.prepareAll();
+    current.complete(schedule.batches[0].batchIndex);
+    const before = current.persisted();
+    const original = current.read('analysis-run.json').runId;
+    const extra = [];
+    if (kind === 'source') {
+      writeProjectFile(current.root, 'guides/0.md', '# Guide\nRelease three instructions.\n');
+      commit(current.root, 'advance release source');
+      const staleScan = spawnSync(process.execPath, [join(skillDir, 'compute-batches.mjs'), current.root,
+        `--changed-files=${join(current.intermediate, 'changed-files.json')}`], { encoding: 'utf8' });
+      expect(staleScan.status).not.toBe(0);
+      expect(staleScan.stderr).toContain('Source inventory changed');
+    } else if (kind === 'head') {
+      git(current.root, ['commit', '--allow-empty', '-m', 'advance source revision']);
+    } else if (kind === 'configuration') {
+      current.write('analysis-config.json', { language: 'zh', semanticPolicy: 'current-source' });
+      extra.push('--analysis-config', join(current.intermediate, 'analysis-config.json'));
+    } else extra.push('--exclude', 'unused-directory/**');
+    const resumed = current.prepareAll(extra);
+    expect(current.read('analysis-run.json').runId).not.toBe(original);
+    expect(resumed.completedBatches).toEqual([]);
+    expect(resumed.batches).toHaveLength(2);
+    expect(current.persisted()).toEqual(before);
+  });
+
+  it('rejects copied completion receipts as resumable work in a different project', () => {
+    const current = fixture();
+    const schedule = current.prepareAll();
+    current.complete(schedule.batches[0].batchIndex);
+    const copied = mkdtempSync(join(tmpdir(), 'ua-copied-project-'));
+    roots.push(copied);
+    cpSync(current.root, copied, { recursive: true });
+    const resume = spawnSync(process.execPath, [join(skillDir, 'prepare-structure.mjs'), copied, '1'], { encoding: 'utf8' });
+    expect(resume.status).not.toBe(0);
+    const copiedIntermediate = join(copied, '.ua', 'intermediate');
+    prepare(copied, current.baseCommit);
+    run(process.execPath, [join(skillDir, 'compute-batches.mjs'), copied,
+      `--changed-files=${join(copiedIntermediate, 'changed-files.json')}`], copied);
+    run(process.execPath, [join(skillDir, 'prepare-structure.mjs'), copied, '1'], copied);
+    const fresh = JSON.parse(readFileSync(join(copiedIntermediate, 'analysis-schedule.json'), 'utf8'));
+    expect(fresh.runId).not.toBe(schedule.runId);
+    expect(fresh.completedBatches).toEqual([]);
+    expect(fresh.batches).toHaveLength(2);
+  });
+
+  it('retains verified full-analysis receipts while scheduling only unfinished batches', () => {
+    const current = fixture();
+    expect(JSON.parse(run(process.execPath, [join(skillDir, 'analysis-status.mjs'), current.root], current.root).stdout))
+      .toEqual({ status: 'absent', mode: null, runId: null, pending: [], completed: [] });
+    current.prepareAll();
+    run(process.execPath, [join(skillDir, 'compute-batches.mjs'), current.root], current.root);
+    run(process.execPath, [join(skillDir, 'prepare-structure.mjs'), current.root, '1'], current.root);
+    const initial = current.read('analysis-schedule.json');
+    const finished = initial.batches[0].batchIndex;
+    current.complete(finished, { full: true });
+    const before = current.persisted();
+    const scratch = Object.fromEntries(readdirSync(current.intermediate).map(name => [name, readFileSync(join(current.intermediate, name), 'utf8')]));
+    const status = JSON.parse(run(process.execPath, [join(skillDir, 'analysis-status.mjs'), current.root], current.root).stdout);
+    expect(status).toMatchObject({ status: 'active', mode: 'full', runId: initial.runId, completed: [finished] });
+    expect(status.pending).toHaveLength(initial.batches.length - 1);
+    expect(Object.fromEntries(readdirSync(current.intermediate).map(name => [name, readFileSync(join(current.intermediate, name), 'utf8')]))).toEqual(scratch);
+    run(process.execPath, [join(skillDir, 'compute-batches.mjs'), current.root], current.root);
+    run(process.execPath, [join(skillDir, 'prepare-structure.mjs'), current.root, '1'], current.root);
+    const resumed = current.read('analysis-schedule.json');
+    expect(resumed.runId).toBe(initial.runId);
+    expect(resumed.completedBatches.map(batch => batch.batchIndex)).toEqual([finished]);
+    expect(resumed.batches).toHaveLength(initial.batches.length - 1);
+    expect(resumed.batches.some(batch => batch.batchIndex === finished)).toBe(false);
+    expect(current.persisted()).toEqual(before);
+  });
+
+  it('rejects stale full-analysis inputs through status and merge without publishing', () => {
+    const current = fixture();
+    current.write('analysis-config.json', { outputLanguage: 'en', exclude: [], options: {}, mode: 'full' });
+    current.prepareAll();
+    run(process.execPath, [join(skillDir, 'compute-batches.mjs'), current.root], current.root);
+    run(process.execPath, [join(skillDir, 'prepare-structure.mjs'), current.root, '1'], current.root);
+    for (const batch of current.read('analysis-schedule.json').batches) current.complete(batch.batchIndex, { full: true });
+    const before = current.persisted();
+    current.write('analysis-config.json', { outputLanguage: 'zh', exclude: [], options: {}, mode: 'full' });
+    for (const script of ['analysis-status.mjs', 'validate-full-analysis.mjs']) {
+      const rejected = spawnSync(process.execPath, [join(skillDir, script), current.root], { encoding: 'utf8' });
+      expect(rejected.status).not.toBe(0);
+      expect(rejected.stderr).toContain('Analysis inputs changed');
+    }
+    expect(spawnSync(python, [mergeScript, current.root]).status).not.toBe(0);
+    expect(current.persisted()).toEqual(before);
+  }, 90_000);
+
+  it('refuses resume after an analysis configuration changes without restarting preparation', () => {
+    const current = fixture();
+    current.write('analysis-config.json', { language: 'en', promptProtocol: 1 });
+    const schedule = current.prepareAll();
+    current.complete(schedule.batches[0].batchIndex);
+    const before = current.persisted();
+    current.write('analysis-config.json', { language: 'zh', promptProtocol: 2 });
+    const resumed = spawnSync(process.execPath, [join(skillDir, 'prepare-structure.mjs'), current.root, '1'], { encoding: 'utf8' });
+    expect(resumed.status).not.toBe(0);
+    expect(resumed.stderr).toContain('Analysis inputs changed');
+    expect(current.persisted()).toEqual(before);
+    const fresh = current.prepareAll();
+    expect(fresh.runId).not.toBe(schedule.runId);
+    expect(fresh.completedBatches).toEqual([]);
+    expect(current.read('analysis-run.json').configuration).toEqual({ language: 'zh', promptProtocol: 2 });
+  });
+
+  it('invalidates completed work when analyzer prompts, language context, framework context, or helper protocols change', () => {
+    const current = fixture();
+    const schedule = current.prepareAll();
+    current.complete(schedule.batches[0].batchIndex);
+    const installation = mkdtempSync(join(tmpdir(), 'ua-resume-installation-'));
+    roots.push(installation);
+    const plugin = join(repoRoot, 'understand-anything-plugin');
+    for (const directory of ['skills/understand', 'scripts/lib', 'agents', 'hooks', 'packages/core/dist']) {
+      cpSync(join(plugin, directory), join(installation, directory), { recursive: true });
+    }
+    cpSync(join(plugin, 'package.json'), join(installation, 'package.json'));
+    for (const directory of ['', 'packages/core']) {
+      symlinkSync(join(plugin, directory, 'node_modules'), join(installation, directory, 'node_modules'), 'junction');
+    }
+    const helper = pathToFileURL(join(installation, 'skills/understand/analysis-resume.mjs')).href;
+    const preparation = `import { captureAnalysisIdentity } from ${JSON.stringify(helper)};
+      import { readFileSync } from 'node:fs';
+      const root = ${JSON.stringify(current.root)};
+      const scan = JSON.parse(readFileSync(${JSON.stringify(join(current.intermediate, 'scan-result.json'))}, 'utf8'));
+      const run = ${JSON.stringify(current.read('analysis-run.json'))};
+      console.log(captureAnalysisIdentity(root, scan, run.configuration, run.context));`;
+    const identity = () => run(process.execPath, ['--input-type=module', '-e', preparation], current.root).stdout.trim();
+    for (const filename of ['agents/file-analyzer.md', 'skills/understand/languages/markdown.md',
+      'skills/understand/frameworks/react.md', 'skills/understand/merge-batch-graphs.py']) {
+      const previous = identity();
+      const target = join(installation, filename);
+      writeFileSync(target, `${readFileSync(target, 'utf8')}\n`);
+      expect(identity()).not.toBe(previous);
+      const validation = `import { assertAnalysisInputs } from ${JSON.stringify(helper)};
+        assertAnalysisInputs(${JSON.stringify(current.root)}, ${JSON.stringify({ ...current.read('analysis-run.json'), inputIdentity: previous })});`;
+      const rejected = spawnSync(process.execPath, ['--input-type=module', '-e', validation], { cwd: current.root, encoding: 'utf8' });
+      expect(rejected.status).not.toBe(0);
+      expect(rejected.stderr).toContain('Analysis inputs changed');
+    }
+  }, 90_000);
 });
 
 describe('incremental symbol publication gate', () => {
@@ -499,7 +756,10 @@ describe('incremental symbol publication gate', () => {
       repairedNodes.push(thirdRun);
       repairedEdges.push(contains(aThird, thirdRun));
     }
-    for (const batch of retry.batches) f.write(`batch-${batch.batchIndex}.json`, { nodes: repairedNodes, edges: repairedEdges });
+    for (const batch of retry.batches) {
+      f.write(`batch-${batch.batchIndex}.json`, { nodes: repairedNodes, edges: repairedEdges });
+      run(process.execPath, [join(skillDir, 'complete-incremental-batch.mjs'), f.root, String(batch.batchIndex), '1'], f.root);
+    }
     run(python, [mergeScript, f.root], f.root);
     run(process.execPath, [finalizeScript, f.root], f.root);
     expect(JSON.parse(f.persisted()[0]).edges.filter(edge => edge.type === 'calls')).toEqual([
@@ -641,6 +901,7 @@ describe('incremental symbol publication gate', () => {
       `--changed-files=${join(f.intermediate, 'changed-files.json')}`], f.root);
     run(process.execPath, [join(skillDir, 'prepare-structure.mjs'), f.root], f.root);
     const originalRun = f.read('analysis-run.json');
+    const initialBatchIndex = f.read('batches.json').batches[0].batchIndex;
     const originalStructure = f.read('structure-1.json');
     const otherFile = { ...f.fileNode, id: 'file:src/b.ts', filePath: 'src/b.ts', name: 'b.ts' };
     const otherFunction = {
@@ -653,8 +914,8 @@ describe('incremental symbol publication gate', () => {
     const repairedMethods = outcome === 'renamed-ids'
       ? f.methodNodes.map(node => ({ ...node, id: node.id.replace('Service.', 'Service::') }))
       : outcome === 'success' ? f.methodNodes : [f.methodNodes[0]];
-    f.write('batch-7-part-1.json', { nodes: [f.fileNode, f.classNode, initialMethod, otherFile], edges: [] });
-    f.write('batch-7-part-2.json', { nodes: [otherFunction, obsolete], edges: [
+    f.write(`batch-${initialBatchIndex}-part-1.json`, { nodes: [f.fileNode, f.classNode, initialMethod, otherFile], edges: [] });
+    f.write(`batch-${initialBatchIndex}-part-2.json`, { nodes: [otherFunction, obsolete], edges: [
       { source: otherFile.id, target: otherFunction.id, type: 'contains', direction: 'forward', weight: 1 },
       { source: otherFunction.id, target: obsolete.id, type: 'calls', direction: 'forward', weight: 1 },
       { source: otherFunction.id, target: initialMethod.id, type: 'calls', direction: 'forward', weight: 0.8 },
@@ -662,6 +923,7 @@ describe('incremental symbol publication gate', () => {
       { source: otherFunction.id, target: f.methodNodes[1].id, type: 'calls', direction: 'forward', weight: 0.9 },
       { source: initialMethod.id, target: otherFunction.id, type: 'calls', direction: 'forward', weight: 0.5 },
     ] });
+    run(process.execPath, [join(skillDir, 'complete-incremental-batch.mjs'), f.root, String(initialBatchIndex), '2'], f.root);
     expect(spawnSync(python, [mergeScript, f.root]).status).toBe(1);
     expect(f.read('assembled-graph.json').edges.some(edge => edge.target === f.methodNodes[1].id)).toBe(false);
     expect(f.read('incremental-edge-candidates.json').edges).toContainEqual(expect.objectContaining({
@@ -682,7 +944,7 @@ describe('incremental symbol publication gate', () => {
     }
     expect(retry.batches[0].previousSymbols.map(node => node.id)).toContain(f.methodNodes[1].id);
     expect(retry.batches[0].previousSymbols.some(node => 'summary' in node)).toBe(false);
-    for (const name of ['batch-7-part-1.json', 'batch-7-part-2.json', 'assembled-graph.json']) {
+    for (const name of [`batch-${initialBatchIndex}-part-1.json`, `batch-${initialBatchIndex}-part-2.json`, 'assembled-graph.json']) {
       expect(() => f.read(name)).toThrow();
     }
     const retained = f.read('batch-0.json');
@@ -705,6 +967,7 @@ describe('incremental symbol publication gate', () => {
       expect(stale.status).not.toBe(0);
       expect(stale.stderr).toContain('different analysis run');
       run(process.execPath, [materialize, f.root, join(f.intermediate, `structure-${batch.batchIndex}.json`), semanticPath, outputPath], f.root);
+      run(process.execPath, [join(skillDir, 'complete-incremental-batch.mjs'), f.root, String(batch.batchIndex), '1'], f.root);
     }
     const merged = spawnSync(python, [mergeScript, f.root], { encoding: 'utf8' });
     const finalized = spawnSync(process.execPath, [finalizeScript, f.root], { encoding: 'utf8' });
@@ -740,9 +1003,9 @@ describe('incremental symbol publication gate', () => {
       expect(secondRetry.stderr).toContain('already used');
       prepare(f.root, f.baseCommit);
       expect(f.read('incremental-symbol-retry.json').attempt).toBe(1);
-      expect(f.read('incremental-symbol-retry.json')).not.toHaveProperty('inboundEdgeCandidates');
-      expect(f.read('incremental-symbol-retry.json')).not.toHaveProperty('currentFiles');
-      expect(() => f.read('incremental-edge-candidates.json')).toThrow();
+      expect(f.read('incremental-symbol-retry.json').inboundEdgeCandidates).toEqual(retry.inboundEdgeCandidates);
+      expect(f.read('incremental-symbol-retry.json').currentFiles).toEqual(retry.currentFiles);
+      expect(f.read('analysis-run.json').runId).toBe(retryRun.runId);
       expect(spawnSync(process.execPath, [retryScript, f.root]).status).toBe(1);
       expect(f.persisted()).toEqual(before);
     }
@@ -1076,6 +1339,7 @@ describe('edges from unchanged files into reanalyzed files', () => {
     const parse = f.symbol('function:src/a.ts:parse', 'parse', 'src/a.ts');
     for (const batch of f.read('incremental-symbol-retry.json').batches) {
       f.write(`batch-${batch.batchIndex}.json`, { nodes: [f.fileNode, parse], edges: [f.edge(f.fileNode.id, parse.id, 'contains')] });
+      run(process.execPath, [join(skillDir, 'complete-incremental-batch.mjs'), f.root, String(batch.batchIndex), '1'], f.root);
     }
     run(python, [mergeScript, f.root], f.root);
     run(process.execPath, [join(skillDir, 'validate-incremental-symbols.mjs'), f.root], f.root);
