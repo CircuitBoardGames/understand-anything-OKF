@@ -451,6 +451,7 @@ describe('full analysis publication contract', () => {
     f.scan.files = f.scan.files.filter(file => file.path !== 'b.ts');
     f.scan.totalFiles = 1;
     delete f.scan.importMap['b.ts'];
+    delete f.scan.namespaceImportMap?.['b.ts'];
     save(join(f.inter, 'scan-result.json'), f.scan);
     f.manifest.batches.pop();
     f.manifest.totalBatches = 1;
