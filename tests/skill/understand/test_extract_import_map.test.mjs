@@ -56,6 +56,114 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
   };
 }
 
+describe('extract-import-map.mjs — bounded C# namespace metadata', () => {
+  let projectRoot;
+  afterEach(() => { if (projectRoot) rmSync(projectRoot, { recursive: true, force: true }); });
+  const inventory = source => Object.keys(source).map(path => ({ path, language: path.endsWith('.cs') ? 'csharp' : 'xml', fileCategory: path.endsWith('.cs') ? 'code' : 'config' }));
+  const namespaceId = (project, namespace) => `module:csharp-namespace:${project}:${namespace}`;
+
+  it('keeps ordinary, global and alias namespace imports separate from concrete types', () => {
+    const source = {
+      'App/App.csproj': '<Project><ItemGroup><ProjectReference Include="../Lib/Lib.csproj"/></ItemGroup></Project>',
+      'Lib/Lib.csproj': '<Project/>',
+      'App/Global.cs': 'global using Example.Services; global using Models = Example.Models;',
+      'App/Consumer.cs': 'using Example.Services; using Alias = Example.Services; using Exact = Example.Services.Request; using static Example.Services.Request; using System; class Consumer { Request value; }',
+      'Lib/Request.cs': 'namespace Example.Services; public class Request {}',
+      'Lib/Unused.cs': 'namespace Example.Services; public class Unused {}',
+      'Lib/Model.cs': 'namespace Example.Models { public class Model {} }',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: inventory(source) });
+    expect(result.status, result.stderr).toBe(0);
+    const services = namespaceId('Lib/Lib.csproj', 'Example.Services');
+    const models = namespaceId('Lib/Lib.csproj', 'Example.Models');
+    expect(result.output.namespaceImportMap['App/Consumer.cs']).toEqual([models, services]);
+    expect(result.output.namespaceImportMap['App/Global.cs']).toEqual([models, services]);
+    expect(result.output.namespaceImportMap['App/App.csproj']).toEqual([]);
+    expect(Object.keys(result.output.namespaceImportMap).sort()).toEqual(Object.keys(source).sort());
+    expect(result.output.csharpNamespaces[services]).toEqual({ name: 'Example.Services', projectPath: 'Lib/Lib.csproj', declaringFiles: ['Lib/Request.cs', 'Lib/Unused.cs'] });
+    expect(result.output.importMap['App/Consumer.cs']).toEqual(['Lib/Request.cs']);
+    expect(result.output.importMap['App/Global.cs']).toEqual([]);
+  });
+
+  it('keeps same-named namespaces project-qualified across reference cycles without arbitrary type edges', () => {
+    const source = {
+      'App/App.csproj': '<Project><ItemGroup><ProjectReference Include="../First/First.csproj"/><ProjectReference Include="../Second/Second.csproj"/></ItemGroup></Project>',
+      'First/First.csproj': '<Project><ItemGroup><ProjectReference Include="../Shared/Shared.csproj"/></ItemGroup></Project>',
+      'Second/Second.csproj': '<Project/>',
+      'Shared/Shared.csproj': '<Project><ItemGroup><ProjectReference Include="../First/First.csproj"/></ItemGroup></Project>',
+      'Outside/Outside.csproj': '<Project/>',
+      'App/Consumer.cs': 'using Shared; class Consumer { Duplicate field; }',
+      'First/Model.cs': 'namespace Shared; public class Duplicate {}',
+      'Second/Model.cs': 'namespace Shared; public class Duplicate {}',
+      'Shared/Other.cs': 'namespace Shared; public class Other {}',
+      'Outside/Model.cs': 'namespace Shared; public class Duplicate {}',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: inventory(source), analysisPaths: ['App/Consumer.cs'] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['App/Consumer.cs']).toEqual([]);
+    expect(result.output.namespaceImportMap['App/Consumer.cs']).toEqual([
+      namespaceId('First/First.csproj', 'Shared'), namespaceId('Second/Second.csproj', 'Shared'), namespaceId('Shared/Shared.csproj', 'Shared'),
+    ]);
+    expect(result.output.csharpNamespaces[namespaceId('Outside/Outside.csproj', 'Shared')]).toBeDefined();
+    expect(Object.keys(result.output.namespaceImportMap).sort()).toEqual(Object.keys(source).sort());
+  });
+
+  it('preserves namespace scope and excludes references not used for compilation', () => {
+    const source = {
+      'App/App.csproj': '<Project><ItemGroup><ProjectReference Include="../Hidden/Hidden.csproj"><ReferenceOutputAssembly>false</ReferenceOutputAssembly></ProjectReference></ItemGroup></Project>',
+      'Hidden/Hidden.csproj': '<Project/>',
+      'App/Namespaces.cs': 'namespace Outer.Target {} namespace Target {}',
+      'App/Consumer.cs': 'namespace Outer { using Target; class Consumer {} } namespace Other { using global::Target; class Another {} }',
+      'App/Global.cs': 'global using Secret;',
+      'Hidden/Secret.cs': 'namespace Secret; class Hidden {}',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: inventory(source) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.namespaceImportMap['App/Consumer.cs']).toEqual([
+      namespaceId('App/App.csproj', 'Outer.Target'), namespaceId('App/App.csproj', 'Target'),
+    ]);
+    expect(result.output.namespaceImportMap['App/Global.cs']).toEqual([]);
+  });
+
+  it('represents implicit projects and multiple projects sharing a directory without selecting one', () => {
+    const source = {
+      'Root.cs': 'using Example; class Root {}',
+      'Namespace.cs': 'namespace Example { namespace Empty {} }',
+      'Shared/First.csproj': '<Project/>',
+      'Shared/Second.csproj': '<Project/>',
+      'Shared/Model.cs': 'namespace Example; class Model {}',
+      'Shared/Consumer.cs': 'using Example; class Consumer {}',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: inventory(source) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.namespaceImportMap['Root.cs']).toEqual([namespaceId('', 'Example')]);
+    expect(result.output.namespaceImportMap['Shared/Consumer.cs']).toEqual([
+      namespaceId('Shared/First.csproj', 'Example'), namespaceId('Shared/Second.csproj', 'Example'),
+    ]);
+  });
+
+  it('keeps namespace dependencies bounded and returns complete metadata for an empty analysis selection', () => {
+    const source = { 'App.csproj': '<Project/>', 'Consumer.cs': 'using Example.Services; class Consumer {}' };
+    for (let index = 0; index < 40; index++) source[`Services/Service${index}.cs`] = `namespace Example.Services; public class Service${index} {}`;
+    projectRoot = setupTree(source);
+    const input = { projectRoot, files: inventory(source) };
+    const result = runScript(projectRoot, input);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['Consumer.cs']).toEqual([]);
+    expect(result.output.namespaceImportMap['Consumer.cs']).toEqual([namespaceId('App.csproj', 'Example.Services')]);
+    expect(result.output.csharpNamespaces[namespaceId('App.csproj', 'Example.Services')].declaringFiles).toHaveLength(40);
+    const empty = runScript(projectRoot, { ...input, analysisPaths: [] });
+    expect(empty.status, empty.stderr).toBe(0);
+    expect(empty.output.importMap).toEqual({});
+    expect(empty.output.namespaceImportMap).toEqual(result.output.namespaceImportMap);
+    expect(empty.output.csharpNamespaces).toEqual(result.output.csharpNamespaces);
+  });
+});
+
 describe('extract-import-map.mjs — Rails and Zeitwerk', () => {
   let projectRoot;
   afterEach(() => { if (projectRoot) rmSync(projectRoot, { recursive: true, force: true }); });

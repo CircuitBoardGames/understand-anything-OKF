@@ -48,6 +48,7 @@ import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
 import { ResolutionCache } from '../../scripts/lib/resolution-cache.mjs';
 import { createHash } from 'node:crypto';
 import { buildRubyContext, resolveRubyDependencies } from './ruby-resolution.mjs';
+import { buildCSharpNamespaces } from './csharp-namespaces.mjs';
 
 /**
  * Read a list of files concurrently while preserving result order. Failures
@@ -2760,12 +2761,14 @@ async function main() {
 
   const analysisFiles = selectAnalysisFiles(files, analysisPaths);
 
-  if (analysisFiles.length === 0) {
+  if (files.length === 0) {
     const output = {
       scriptCompleted: true,
       stats: { filesScanned: 0, filesWithImports: 0, totalEdges: 0 },
       failures: [],
       importMap: {},
+      namespaceImportMap: {},
+      csharpNamespaces: {},
     };
     writeFileSync(outputPath, JSON.stringify(output, null, 2), 'utf-8');
     process.stderr.write(
@@ -2931,6 +2934,7 @@ async function main() {
     scriptCompleted: true,
     stats,
     failures,    importMap,
+    ...buildCSharpNamespaces(projectRoot, files, ctx.csharp.analysesByPath),
   };
 
   writeFileSync(outputPath, JSON.stringify(output, null, 2), 'utf-8');

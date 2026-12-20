@@ -111,6 +111,33 @@ function joinNamespace(parentNamespace: string | null, childNamespace: string | 
   return parentNamespace ?? childNamespace ?? undefined;
 }
 
+function collectNamespaces(root: TreeSitterNode): string[] {
+  const namespaces = new Set<string>();
+  const add = (name: string) => {
+    let prefix = name;
+    while (prefix) {
+      namespaces.add(prefix);
+      prefix = prefix.includes(".") ? prefix.slice(0, prefix.lastIndexOf(".")) : "";
+    }
+  };
+  const visit = (container: TreeSitterNode, parent: string | null) => {
+    let current = parent;
+    for (const child of container.namedChildren) {
+      if (child.type === "namespace_declaration") {
+        const namespace = joinNamespace(current, extractNamespaceName(child));
+        if (namespace) add(namespace);
+        const body = child.childForFieldName("body");
+        if (body) visit(body, namespace ?? null);
+      } else if (child.type === "file_scoped_namespace_declaration") {
+        current = joinNamespace(current, extractNamespaceName(child)) ?? null;
+        if (current) add(current);
+      } else if (child.type.startsWith("preproc_")) visit(child, current);
+    }
+  };
+  visit(root, null);
+  return [...namespaces].sort();
+}
+
 function declarationKind(node: TreeSitterNode): NonNullable<StructuralAnalysis["classes"][number]["kind"]> {
   switch (node.type) {
     case "interface_declaration":
@@ -194,7 +221,7 @@ function extractInvocationName(node: TreeSitterNode): string | null {
 export class CSharpExtractor implements LanguageExtractor {
   readonly languageIds = ["csharp"];
 
-  extractStructure(rootNode: TreeSitterNode): StructuralAnalysis {
+  extractStructure(rootNode: TreeSitterNode): StructuralAnalysis & { namespaces: string[] } {
     const functions: StructuralAnalysis["functions"] = [];
     const classes: StructuralAnalysis["classes"] = [];
     const imports: StructuralAnalysis["imports"] = [];
@@ -202,7 +229,7 @@ export class CSharpExtractor implements LanguageExtractor {
 
     this.walkTopLevel(rootNode, functions, classes, imports, exports, null);
 
-    return { functions, classes, imports, exports, typeReferences: collectCSharpTypeReferences(rootNode) };
+    return { functions, classes, imports, exports, typeReferences: collectCSharpTypeReferences(rootNode), namespaces: collectNamespaces(rootNode) };
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
