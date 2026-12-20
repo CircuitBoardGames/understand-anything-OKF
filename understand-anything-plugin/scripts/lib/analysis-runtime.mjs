@@ -4,11 +4,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { serialize, deserialize } from 'node:v8';
-import { LanguageRegistry, PluginRegistry, TreeSitterPlugin, registerAllParsers, resolveUaDir } from '../../packages/core/dist/index.js';
-import { BLOCK_GRAMMARS } from '../../packages/core/dist/plugins/parsers/block-grammars.js';
+import { loadCore } from '../check-core-build.mjs';
 import { analyzeFileWithOutcomes, isValidStructuralAnalysis, isValidCallGraph } from '../../skills/understand/extract-structure-result.mjs';
 
 const coreRoot = fileURLToPath(new URL('../../packages/core/', import.meta.url));
+const { LanguageRegistry, PluginRegistry, TreeSitterPlugin, registerAllParsers, resolveUaDir } = await loadCore();
+const { BLOCK_GRAMMARS } = await import('../../packages/core/dist/plugins/parsers/block-grammars.js');
 const require = createRequire(join(coreRoot, 'package.json'));
 const languages = LanguageRegistry.createDefault();
 const registries = new Map();

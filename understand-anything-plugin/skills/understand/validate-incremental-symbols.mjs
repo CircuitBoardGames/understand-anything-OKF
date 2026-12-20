@@ -1,24 +1,17 @@
 /** Shared merge/finalize gate with validated inbound-edge reconciliation. */
-import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { readIncrementalFailures } from './incremental-analysis-report.mjs';
 import { createHash } from 'node:crypto';
+import { loadCore } from '../../scripts/check-core-build.mjs';
 
 const skillDir = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(skillDir, '../..');
-const require = createRequire(join(pluginRoot, 'package.json'));
 let corePromise;
 async function getCore() {
-  corePromise ??= (async () => {
-    try {
-      return await import(pathToFileURL(require.resolve('@understand-anything/core')).href);
-    } catch {
-      return import(pathToFileURL(join(pluginRoot, 'packages/core/dist/index.js')).href);
-    }
-  })();
+  corePromise ??= loadCore(pluginRoot);
   return corePromise;
 }
 
