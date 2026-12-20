@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { assertPublicationComplete, resolveUaDir, validateGraph } from '../../packages/core/dist/index.js';
 import { assertFileCoverage, readJson, validateFullAnalysis, verifySourceSnapshot } from './full-analysis-contract.mjs';
 import { assertStructuralRelationships } from '../../scripts/lib/source-relationships.mjs';
+import { assertAnalysisInputs, readAnalysisRun } from './analysis-resume.mjs';
 
 const [argument, mode] = process.argv.slice(2);
 if (!argument || !['full', 'published'].includes(mode) || process.argv.length !== 4) {
@@ -16,6 +17,7 @@ const candidate = readJson(join(intermediate, 'assembled-graph.json'));
 const scan = readJson(join(intermediate, 'scan-result.json'));
 let analysis;
 if (mode === 'full') {
+  assertAnalysisInputs(root, readAnalysisRun(root).run);
   analysis = validateFullAnalysis(root, candidate).analysis;
 } else {
   const previous = readJson(join(uaDir, 'knowledge-graph.json'));
