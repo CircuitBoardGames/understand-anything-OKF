@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   ci:
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -65,7 +66,20 @@ jobs:
         run: pnpm --filter @understand-anything/core test
 
       - name: Test skill
-        run: pnpm test
+        timeout-minutes: 10
+        env:
+          NODE_COMPILE_CACHE: ${{ github.workspace }}/.private/validation/compile-cache
+        run: pnpm test --reporter=default --reporter=json --outputFile=.private/validation/skill-results.json
+
+      - name: Upload test timings
+        if: ${{ !cancelled() && hashFiles('.private/validation/skill-results.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: skill-test-results-${{ matrix.os }}
+          path: .private/validation/skill-results.json
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Install Chromium
         timeout-minutes: 10

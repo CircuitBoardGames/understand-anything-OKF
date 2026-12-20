@@ -79,6 +79,29 @@ pnpm lint
 pnpm build
 ```
 
+#### Integration test execution
+
+The root Vitest configuration runs at most four isolated workers. Incremental
+analysis scenarios are registered by module-specific test entry points from
+`tests/skill/understand/incremental-scenarios.mjs`. Each worker owns its temporary
+repositories and cleanup hooks; every scenario runs once. Keep independently
+scheduled modules separate when adding integration coverage.
+
+Publication, checkpoint, and Ruby incremental tests use
+`tests/helpers/process.mjs` to bound each synchronous child process to 30 seconds.
+A timeout raises an error immediately, including when a test expects the command
+to reject its input. These tests retain real Git repositories, parsers,
+subprocesses, durable writes, and publication assertions.
+
+CI gives the root test step 10 minutes and each platform job 20 minutes. It saves
+the JSON test results as `skill-test-results-<platform>` artifacts for seven days.
+The root test step uses Node's
+[module compile cache](https://nodejs.org/download/release/v22.23.3/docs/api/module.html#module-compile-cache)
+under `.private/validation/compile-cache` within that job. This cache stores
+compiled JavaScript, not test results or analysis outputs. To use the same cache
+locally, set `NODE_COMPILE_CACHE` to an absolute directory under `.private` before
+running `pnpm test`. Set `NODE_DISABLE_COMPILE_CACHE=1` for coverage collection.
+
 ### 4. Commit Your Changes
 
 Write clear, descriptive commit messages:

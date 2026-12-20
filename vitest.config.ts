@@ -13,6 +13,7 @@ import { testTimeouts } from './understand-anything-plugin/vitest.shared';
 export default defineConfig({
   test: {
     ...testTimeouts,
+    maxWorkers: 4,
     include: [
       'tests/**/*.test.{js,mjs,ts}',
       'understand-anything-plugin/src/**/*.test.{js,mjs,ts}',
