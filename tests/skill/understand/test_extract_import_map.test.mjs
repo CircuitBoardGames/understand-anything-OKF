@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -326,6 +326,38 @@ second.inflector.inflect({ 'api' => 'Api' })`,
 });
 
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
+  it.each(['native', 'forward-slash'])('keeps referenced owner options for %s project-root paths', pathStyle => {
+    const source = {
+      'package.json': JSON.stringify({ type: 'commonjs', workspaces: ['packages/*'] }),
+      'tsconfig.json': JSON.stringify({ files: [], references: [{ path: './configs/browser.json' }, { path: './configs/server.json' }] }),
+      'configs/base.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['../shared/*'] } } }),
+      'configs/browser.json': JSON.stringify({ extends: './base.json', include: ['../web/**/*.ts'], exclude: ['../web/excluded/**'], compilerOptions: { module: 'preserve', moduleResolution: 'bundler', customConditions: ['browser'] } }),
+      'configs/server.json': JSON.stringify({ extends: './base.json', files: ['../server/main.ts'], compilerOptions: { module: 'nodenext' } }),
+      'packages/dual/package.json': JSON.stringify({ name: 'dual', exports: { browser: './browser.ts', import: './esm.ts', require: './cjs.ts' } }),
+      'packages/dual/browser.ts': 'export const value = 1;',
+      'packages/dual/esm.ts': 'export const value = 2;',
+      'packages/dual/cjs.ts': 'export const value = 3;',
+      'shared/helper.ts': 'export const helper = 1;',
+      'web/client main.ts': "import '@/helper'; import 'dual';",
+      'web/excluded/main.ts': "import '@/helper'; import 'dual';",
+      'server/main.ts': "import '@/helper'; import 'dual';",
+    };
+    projectRoot = setupTree(source);
+    const input = {
+      projectRoot: pathStyle === 'native' ? projectRoot : projectRoot.split(sep).join('/'),
+      files: Object.keys(source).map(path => ({ path, language: path.endsWith('.json') ? 'json' : 'typescript', fileCategory: path.endsWith('.json') ? 'config' : 'code' })),
+    };
+    const result = runScript(projectRoot, input);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['web/client main.ts']).toEqual(['packages/dual/browser.ts', 'shared/helper.ts']);
+    expect(result.output.importMap['server/main.ts']).toEqual(['packages/dual/cjs.ts', 'shared/helper.ts']);
+    expect(result.output.importMap['web/excluded/main.ts']).toEqual(['packages/dual/esm.ts']);
+    const repeated = runScript(projectRoot, input);
+    expect(repeated.status, repeated.stderr).toBe(0);
+    expect(repeated.output).toEqual(result.output);
+  });
+
   it.each([false, true])('retains referenced directory aliases for JavaScript without allowJs (reverse=%s)', reverse => {
     const source = {
       'tsconfig.json': JSON.stringify({ files: [], references: [{ path: './web/tsconfig.json' }] }),

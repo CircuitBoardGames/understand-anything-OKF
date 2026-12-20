@@ -40,7 +40,7 @@
  */
 
 import { createRequire, isBuiltin } from 'node:module';
-import { dirname, resolve, join, posix, isAbsolute, relative, sep } from 'node:path';
+import nativePath, { dirname, resolve, join, posix, isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -237,6 +237,14 @@ function parseTsConfigText(raw, filename, cache, projectRoot) {
   };
 }
 
+export function createTypeScriptFileLookup(projectRoot, files, pathApi = nativePath) {
+  const filesByAbsolutePath = new Map(files.map(file => {
+    const absolutePath = pathApi.resolve(projectRoot, file.path);
+    return [absolutePath, pathApi.relative(projectRoot, absolutePath).split(pathApi.sep).join('/')];
+  }));
+  return filename => filesByAbsolutePath.get(pathApi.resolve(projectRoot, filename));
+}
+
 /**
  * Load every `tsconfig.json` discovered in the input file list and parse
  * each, following its relative `extends` chain. Returns
@@ -265,7 +273,7 @@ function parseTsConfigText(raw, filename, cache, projectRoot) {
 async function loadTsConfigs(projectRoot, files) {
   const out = new Map();
   const byFile = new Map();
-  const fileSet = new Set(files.map(file => resolve(projectRoot, file.path)));
+  const findProjectFile = createTypeScriptFileLookup(projectRoot, files);
   const parsedConfigs = new Map();
   const cache = new Map();
   const warnings = [];
@@ -304,8 +312,8 @@ async function loadTsConfigs(projectRoot, files) {
       const { fileNames, references, ...config } = parsed;
       parsedConfigs.set(entry.filename, { ...config, solution: references.length > 0 });
       for (const filename of fileNames) {
-        if (!fileSet.has(filename)) continue;
-        const path = toPosix(relative(projectRoot, filename));
+        const path = findProjectFile(filename);
+        if (path === undefined) continue;
         if (!byFile.has(path)) byFile.set(path, []);
         byFile.get(path).push(config);
       }
