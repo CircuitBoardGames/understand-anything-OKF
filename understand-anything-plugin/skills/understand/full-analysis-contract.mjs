@@ -7,6 +7,7 @@ import { createIgnoreFilter, resolveUaDir } from '../../packages/core/dist/index
 import { AnalysisReportSchema, AnalysisFailureSchema } from '../../packages/core/dist/schema.js';
 import { assertScanResult } from './scan-result-contract.mjs';
 import { assertSourceAttribution } from './analysis-node-contract.mjs';
+import { assertStructuralRelationships } from '../../scripts/lib/source-relationships.mjs';
 
 const wholeFileTypes = new Set(['file', 'config', 'document', 'service', 'pipeline', 'schema', 'resource', 'table', 'endpoint']);
 export const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -151,6 +152,7 @@ export function validateFullAnalysis(projectRoot, graph) {
   });
   if (graph !== undefined) {
     assertFileCoverage(graph.nodes, completedFiles, 'assembled graph');
+    assertStructuralRelationships(graph.nodes, graph.edges);
     if (graph.nodes.some(node => failedFiles.has(node.filePath))) throw new Error('Failed files must not contribute graph nodes');
   }
   return { ...input, analysis };

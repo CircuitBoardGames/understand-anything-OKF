@@ -135,6 +135,35 @@ describe('full analysis publication contract', () => {
     expect(finalized.status, finalized.stderr).toBe(0);
   });
 
+  it.each(['step', 'flow', 'domain'])('keeps architecture and tour validation enabled with a %s node', type => {
+    const fixtureData = fixture();
+    fixtureData.graph.nodes.push({ id: `${type}:build`, type, name: 'build', summary: 'Build context', tags: ['build'], complexity: 'simple' });
+    save(join(fixtureData.inter, 'assembled-graph.json'), fixtureData.graph);
+    const result = run('validate-review.mjs', fixtureData.root, 'full');
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('Architecture layers are missing without a recorded failure');
+    expect(result.stderr).toContain('Tour is missing without a recorded failure');
+  });
+
+  it('rejects cross-file source containment at full publication', () => {
+    const fixtureData = fixture();
+    fixtureData.graph.edges.push({ source: 'file:a.ts', target: 'file:b.ts', type: 'contains', direction: 'forward', weight: 1 });
+    save(join(fixtureData.inter, 'assembled-graph.json'), fixtureData.graph);
+    expect(expectUnpublished(fixtureData).stderr).toContain('Invalid source contains relationship');
+  });
+
+  it('rejects cross-file source containment at direct review publication', () => {
+    const fixtureData = fixture();
+    const initial = run('finalize-full.mjs', fixtureData.root);
+    expect(initial.status, initial.stderr).toBe(0);
+    const previous = readFileSync(join(fixtureData.ua, 'knowledge-graph.json'), 'utf8');
+    const graph = JSON.parse(previous);
+    graph.edges.push({ source: 'file:a.ts', target: 'file:b.ts', type: 'contains', direction: 'forward', weight: 1 });
+    save(join(fixtureData.inter, 'assembled-graph.json'), graph);
+    expect(run('finalize-review.mjs', fixtureData.root).stderr).toContain('Invalid source contains relationship');
+    expect(readFileSync(join(fixtureData.ua, 'knowledge-graph.json'), 'utf8')).toBe(previous);
+  });
+
   it.each(['b.ts', undefined])('rejects failed-file placeholders with filePath %s before full publication', filePath => {
     const fixtureData = fixture();
     failSecondBatch(fixtureData);
