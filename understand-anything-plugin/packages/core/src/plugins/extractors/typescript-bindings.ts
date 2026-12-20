@@ -4,6 +4,7 @@ import { getStringValue } from "./base-extractor.js";
 interface Binding {
   role?: string;
   initializer?: Node;
+  member?: string;
 }
 
 interface Scope {
@@ -54,12 +55,13 @@ export function createTypeScriptBindings(root: Node) {
       if (node.parent?.type === "variable_declaration") while (!target.functionScope && target.parent) target = target.parent;
       const pattern = node.childForFieldName("name");
       const initializer = node.childForFieldName("value") ?? undefined;
-      for (const name of bindingNames(pattern)) target.bindings.set(name, { initializer });
+      for (const name of bindingNames(pattern)) target.bindings.set(name, { initializer: pattern?.type === "identifier" ? initializer : undefined });
       if (pattern?.type === "object_pattern") {
         for (const property of pattern.namedChildren) {
           const original = property.type === "shorthand_property_identifier_pattern" ? property.text : property.childForFieldName("key")?.text;
-          if (!["memo", "forwardRef"].includes(original ?? "")) continue;
-          for (const name of bindingNames(property)) target.bindings.set(name, { initializer, role: original });
+          const value = property.type === "pair_pattern" ? property.childForFieldName("value") : property;
+          if (!original || !value || !["identifier", "shorthand_property_identifier_pattern"].includes(value.type)) continue;
+          for (const name of bindingNames(value)) target.bindings.set(name, { initializer, member: original });
         }
       }
     }
@@ -94,13 +96,33 @@ export function createTypeScriptBindings(root: Node) {
     }
     return undefined;
   };
+  const roles = new Map<Binding, string | undefined>();
+  const resolving = new Set<Binding>();
+  const valueRole = (value: Node | null): string | undefined => {
+    if (!value) return undefined;
+    if (value.type === "identifier") {
+      const binding = lookup(value.text, value);
+      return binding && role(binding);
+    }
+    if (["member_expression", "subscript_expression"].includes(value.type)) {
+      const property = value.childForFieldName("property") ?? value.childForFieldName("index");
+      const member = property?.type === "string" ? getStringValue(property) : property?.type === "property_identifier" ? property.text : undefined;
+      return valueRole(value.childForFieldName("object")) === "namespace" ? member : undefined;
+    }
+    const args = value.childForFieldName("arguments")?.namedChildren ?? [];
+    const source = args[0];
+    return value.type === "call_expression" && value.childForFieldName("function")?.text === "require" && args.length === 1
+      && source?.type === "string" && getStringValue(source) === "react" && !lookup("require", value) ? "namespace" : undefined;
+  };
   const role = (binding: Binding): string | undefined => {
-    if (!binding.initializer) return binding.role;
-    const value = binding.initializer;
-    const source = value.childForFieldName("arguments")?.namedChildren[0];
-    return value.type === "call_expression" && value.childForFieldName("function")?.text === "require"
-      && source?.type === "string" && getStringValue(source) === "react" && !lookup("require", value)
-      ? binding.role ?? "namespace" : undefined;
+    if (roles.has(binding)) return roles.get(binding);
+    if (resolving.has(binding)) return undefined;
+    resolving.add(binding);
+    const resolved = binding.initializer ? valueRole(binding.initializer) : binding.role;
+    const selected = binding.member ? resolved === "namespace" ? binding.member : undefined : resolved;
+    resolving.delete(binding);
+    roles.set(binding, selected);
+    return selected;
   };
   return {
     isUnbound: (name: string, node: Node) => !lookup(name, node),
