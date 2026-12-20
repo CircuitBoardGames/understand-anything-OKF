@@ -34,6 +34,26 @@ export function assertScanResult(scan) {
   for (const path of files.keys()) {
     if (!Object.hasOwn(scan.importMap, path)) fail(`importMap is missing scanned path ${path}`);
   }
+  if (scan.namespaceImportMap !== undefined || scan.csharpNamespaces !== undefined) {
+    if (!isRecord(scan.namespaceImportMap) || !isRecord(scan.csharpNamespaces)) fail('C# namespace metadata must contain namespaceImportMap and csharpNamespaces objects');
+    for (const [id, namespace] of Object.entries(scan.csharpNamespaces)) {
+      if (!isRecord(namespace) || typeof namespace.name !== 'string' || typeof namespace.projectPath !== 'string'
+        || id !== `module:csharp-namespace:${namespace.projectPath}:${namespace.name}`) fail(`invalid C# namespace identity ${id}`);
+      if (namespace.projectPath && (!files.has(namespace.projectPath) || !namespace.projectPath.toLowerCase().endsWith('.csproj'))) fail(`C# namespace ${id} has an unscanned project`);
+      if (!Array.isArray(namespace.declaringFiles) || !namespace.declaringFiles.length
+        || namespace.declaringFiles.some(path => files.get(path)?.language !== 'csharp')
+        || new Set(namespace.declaringFiles).size !== namespace.declaringFiles.length) fail(`C# namespace ${id} requires distinct scanned declaringFiles`);
+    }
+    for (const [path, targets] of Object.entries(scan.namespaceImportMap)) {
+      if (!files.has(path) || !Array.isArray(targets)) fail(`invalid namespaceImportMap entry ${path}`);
+      if (files.get(path).language !== 'csharp' && targets.length) fail(`non-C# file ${path} must have an empty namespaceImportMap entry`);
+      if (targets.some(id => typeof id !== 'string' || !Object.hasOwn(scan.csharpNamespaces, id))
+        || new Set(targets).size !== targets.length) fail(`namespaceImportMap for ${path} must reference distinct declared namespaces`);
+    }
+    for (const path of files.keys()) {
+      if (!Object.hasOwn(scan.namespaceImportMap, path)) fail(`namespaceImportMap is missing scanned path ${path}`);
+    }
+  }
   if (scan.failures !== undefined && (!Array.isArray(scan.failures) || scan.failures.length)) fail('inventory has unresolved failures');
   if (scan.importFailures !== undefined && (!Array.isArray(scan.importFailures)
     || scan.importFailures.some(failure => failure?.stage !== 'file-analyze' || !files.has(failure.path)

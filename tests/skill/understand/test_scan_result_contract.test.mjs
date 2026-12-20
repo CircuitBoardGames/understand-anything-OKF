@@ -99,4 +99,32 @@ describe('validated final scan assembly', () => {
     expect(() => assembleScanResult({ ...inventory, failures: [{ path: 'main.ts', message: 'Unreadable' }] }, extraction, narrative))
       .toThrow('inventory has unresolved failures');
   });
+
+  it('preserves validated project-qualified namespace metadata without expanding concrete imports', () => {
+    const files = [{ path: 'App.csproj', fileCategory: 'config', language: 'xml' },
+      { path: 'Consumer.cs', fileCategory: 'code', language: 'csharp' },
+      { path: 'Service.cs', fileCategory: 'code', language: 'csharp' }];
+    const namespaceId = 'module:csharp-namespace:App.csproj:Shared';
+    const inventory = { scriptCompleted: true, files, totalFiles: files.length, failures: [] };
+    const extraction = { scriptCompleted: true, importMap: Object.fromEntries(files.map(file => [file.path, []])),
+      namespaceImportMap: { 'App.csproj': [], 'Consumer.cs': [namespaceId], 'Service.cs': [] },
+      csharpNamespaces: { [namespaceId]: { name: 'Shared', projectPath: 'App.csproj', declaringFiles: ['Service.cs'] } } };
+    const scan = assembleScanResult(inventory, extraction, narrative);
+    expect(scan.namespaceImportMap).toEqual(extraction.namespaceImportMap);
+    expect(scan.csharpNamespaces).toEqual(extraction.csharpNamespaces);
+    expect(scan.importMap['Consumer.cs']).toEqual([]);
+    for (const change of [
+      value => { delete value.namespaceImportMap['Consumer.cs']; },
+      value => { value.namespaceImportMap['Consumer.cs'].push('module:csharp-namespace:other:Missing'); },
+      value => { value.namespaceImportMap['App.csproj'] = [namespaceId]; },
+      value => { value.csharpNamespaces[namespaceId].declaringFiles = ['missing.cs']; },
+      value => { value.csharpNamespaces[namespaceId].declaringFiles = ['Service.cs', 'Service.cs']; },
+      value => { value.csharpNamespaces[namespaceId].projectPath = 'Missing.csproj'; },
+      value => { delete value.csharpNamespaces; },
+    ]) {
+      const invalid = structuredClone(scan);
+      change(invalid);
+      expect(() => assertScanResult(invalid)).toThrow('Invalid scan-result');
+    }
+  });
 });

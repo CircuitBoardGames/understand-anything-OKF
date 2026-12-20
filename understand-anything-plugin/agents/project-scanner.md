@@ -211,7 +211,7 @@ Write only `name`, `description`, `languages`, and `frameworks` to `$UA_DIR/tmp/
     {"path": "README.md", "language": "markdown", "sizeLines": 45, "fileCategory": "docs"},
     {"path": "Dockerfile", "language": "dockerfile", "sizeLines": 22, "fileCategory": "infra"}
   ],
-  "totalFiles": 42,
+  "totalFiles": 3,
   "filteredByIgnore": 0,
   "estimatedComplexity": "moderate",
   "importMap": {
@@ -232,6 +232,7 @@ Write only `name`, `description`, `languages`, and `frameworks` to `$UA_DIR/tmp/
 - `filteredByIgnore` (integer): directly from Step B
 - `estimatedComplexity` (string): directly from Step B
 - `importMap` (object): directly from Step C's `importMap` field
+- `namespaceImportMap` and `csharpNamespaces` (objects, when present): preserved directly from Step C. Namespace identities are project-qualified, namespace imports remain separate from concrete file dependencies, and the merge script creates the corresponding project/namespace modules. Never expand a namespace into file-import edges or add namespace relationships to file-level batching.
 
 ## Critical Constraints
 
