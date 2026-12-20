@@ -683,7 +683,8 @@ async function main() {
   // likewise affect importers that did not change. Recompute the complete map
   // for those inventory/context changes; ordinary file edits remain selective.
   const importResolutionContextChanged =
-    analysis.newFiles.length > 0
+    requiresBaselineRebuild
+    || analysis.newFiles.length > 0
     || deletedFiles.length > 0
     || currentChangedPaths.some(isImportResolverConfig);
   const importAnalysisPaths = importResolutionContextChanged

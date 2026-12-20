@@ -1656,9 +1656,13 @@ describe('prepare-incremental.mjs', () => {
 
   it.each([undefined, 'unknown-policy'])('requires full analysis for a baseline with policy %s even at unchanged HEAD', policy => {
     const { root, baseCommit } = setupRepository({
-      'src/a.ts': 'export function authorize(isAdmin: boolean) { return isAdmin; }\n',
+      'src/a.ts': 'import { b } from "./b";\nexport function authorize(isAdmin: boolean) { return isAdmin && b > 0; }\n',
       'src/b.ts': 'export const b = 2;\n',
     });
+    const scanPath = join(root, '.ua', 'intermediate', 'scan-result.json');
+    const baselineScan = JSON.parse(readFileSync(scanPath, 'utf8'));
+    baselineScan.importMap['src/a.ts'] = [];
+    writeFileSync(scanPath, JSON.stringify(baselineScan));
     const fingerprintPath = join(root, '.ua', 'fingerprints.json');
     const fingerprints = JSON.parse(readFileSync(fingerprintPath, 'utf8'));
     fingerprints.analysisPolicy = policy;
@@ -1669,6 +1673,8 @@ describe('prepare-incremental.mjs', () => {
     expect(plan.action).toBe('FULL_UPDATE');
     expect(plan.filesToReanalyze).toEqual(scan.files.map(file => file.path).sort());
     expect(plan.reason).toContain('analysis policy');
+    expect(plan.importMapRefreshPaths).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(scan.importMap['src/a.ts']).toEqual(['src/b.ts']);
     expect(paths.map(path => readFileSync(path, 'utf8'))).toEqual(previous);
 
     plan.action = 'SKIP';
