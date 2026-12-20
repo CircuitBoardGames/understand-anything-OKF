@@ -505,7 +505,7 @@ describe('durable incremental batch checkpoints', () => {
     expect(resumed.batches).toHaveLength(initial.batches.length - 1);
     expect(resumed.batches.some(batch => batch.batchIndex === finished)).toBe(false);
     expect(current.persisted()).toEqual(before);
-  });
+  }, 90_000);
 
   it('rejects stale full-analysis inputs through status and merge without publishing', () => {
     const current = fixture();

@@ -247,7 +247,7 @@ export function completeIncrementalBatch(projectRoot, batchIndex, partCount, fai
   }
   const parts = readBatchOutput(intermediate, batch, partCount, failures);
   for (const part of parts) {
-    const descriptor = openSync(join(intermediate, part.name), 'r');
+    const descriptor = openSync(join(intermediate, part.name), 'r+');
     try {
       fsyncSync(descriptor);
     } finally {
