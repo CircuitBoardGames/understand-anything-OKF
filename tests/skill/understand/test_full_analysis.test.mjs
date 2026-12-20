@@ -51,6 +51,14 @@ function fixture() {
   writeFileSync(join(root, 'b.ts'), 'export const b = 2;\n');
   const result = run('scan-project.mjs', root, join(inter, 'scan-result.json'), '--exclude-analysis-data');
   expect(result.status, result.stderr).toBe(0);
+  const inventory = read(join(inter, 'scan-result.json'));
+  save(join(inter, 'inventory.json'), inventory);
+  save(join(inter, 'import-input.json'), { projectRoot: root, files: inventory.files });
+  const extracted = run('extract-import-map.mjs', join(inter, 'import-input.json'), join(inter, 'imports.json'));
+  expect(extracted.status, extracted.stderr).toBe(0);
+  save(join(inter, 'narrative.json'), { name: 'fixture', description: 'Fixture', languages: ['typescript'], frameworks: [] });
+  const assembled = run('assemble-scan-result.mjs', join(inter, 'inventory.json'), join(inter, 'imports.json'), join(inter, 'narrative.json'), join(inter, 'scan-result.json'));
+  expect(assembled.status, assembled.stderr).toBe(0);
   const scan = read(join(inter, 'scan-result.json'));
   const manifest = {
     totalBatches: 2,
@@ -99,7 +107,8 @@ describe('full analysis publication contract', () => {
     const f = fixture();
     trackFixture(f);
     writeFileSync(join(f.root, 'a.ts'), 'export const a = 99;\n');
-    expect(run('scan-project.mjs', f.root, join(f.inter, 'scan-result.json'), '--exclude-analysis-data').status).toBe(0);
+    expect(run('scan-project.mjs', f.root, join(f.inter, 'inventory.json'), '--exclude-analysis-data').status).toBe(0);
+    expect(run('assemble-scan-result.mjs', join(f.inter, 'inventory.json'), join(f.inter, 'imports.json'), join(f.inter, 'narrative.json'), join(f.inter, 'scan-result.json')).status).toBe(0);
     expect(expectUnpublished(f).stderr).toContain('Working tree has relevant uncommitted changes');
   });
 
@@ -332,6 +341,7 @@ describe('full analysis publication contract', () => {
     const f = fixture();
     f.scan.files = f.scan.files.filter(file => file.path !== 'b.ts');
     f.scan.totalFiles = 1;
+    delete f.scan.importMap['b.ts'];
     save(join(f.inter, 'scan-result.json'), f.scan);
     f.manifest.batches.pop();
     f.manifest.totalBatches = 1;

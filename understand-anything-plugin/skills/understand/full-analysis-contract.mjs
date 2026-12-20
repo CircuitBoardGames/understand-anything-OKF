@@ -5,6 +5,7 @@ import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createIgnoreFilter, resolveUaDir } from '../../packages/core/dist/index.js';
 import { AnalysisReportSchema, AnalysisFailureSchema } from '../../packages/core/dist/schema.js';
+import { assertScanResult } from './scan-result-contract.mjs';
 
 const wholeFileTypes = new Set(['file', 'config', 'document', 'service', 'pipeline', 'schema', 'resource', 'table', 'endpoint']);
 export const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
@@ -41,7 +42,7 @@ export function assertFileCoverage(nodes, expected, label) {
 
 export function readFullManifest(projectRoot) {
   const intermediate = join(resolveUaDir(projectRoot), 'intermediate');
-  const scan = readJson(join(intermediate, 'scan-result.json'));
+  const scan = assertScanResult(readJson(join(intermediate, 'scan-result.json')));
   const manifest = readJson(join(intermediate, 'batches.json'));
   const run = readJson(join(intermediate, 'analysis-run.json'));
   if (typeof run.runId !== 'string' || !run.runId || run.manifestDigest !== fileDigest(join(intermediate, 'batches.json'))) {
