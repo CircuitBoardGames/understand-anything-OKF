@@ -745,18 +745,27 @@ async function main() {
     process.exit(1);
   }
 
+  const output = scanProject(projectRoot, { excludePatterns, excludeAnalysisData });
+  if (outputPath === '-') {
+    process.stdout.write(`${JSON.stringify(output)}\n`);
+  } else {
+    writeFileSync(outputPath, JSON.stringify(output, null, 2), 'utf-8');
+    if (!existsSync(outputPath)) throw new Error(`output file missing after write: ${outputPath}`);
+  }
+  process.stderr.write(
+    `scan-project: filesScanned=${output.totalFiles} ` +
+    `filteredByIgnore=${output.filteredByIgnore} ` +
+    `complexity=${output.estimatedComplexity}\n`,
+  );
+}
+
+export function scanProject(projectRoot, { excludePatterns = [], excludeAnalysisData = false } = {}) {
   if (!existsSync(projectRoot)) {
-    process.stderr.write(
-      `scan-project.mjs failed: projectRoot does not exist: ${projectRoot}\n`,
-    );
-    process.exit(1);
+    throw new Error(`projectRoot does not exist: ${projectRoot}`);
   }
   const projectRootStat = statSync(projectRoot);
   if (!projectRootStat.isDirectory()) {
-    process.stderr.write(
-      `scan-project.mjs failed: projectRoot is not a directory: ${projectRoot}\n`,
-    );
-    process.exit(1);
+    throw new Error(`projectRoot is not a directory: ${projectRoot}`);
   }
 
   const failures = [];
@@ -870,18 +879,7 @@ async function main() {
     },
   };
 
-  if (outputPath === '-') {
-    process.stdout.write(`${JSON.stringify(output)}\n`);
-  } else {
-    writeFileSync(outputPath, JSON.stringify(output, null, 2), 'utf-8');
-    if (!existsSync(outputPath)) throw new Error(`output file missing after write: ${outputPath}`);
-  }
-
-  process.stderr.write(
-    `scan-project: filesScanned=${fileEntries.length} ` +
-    `filteredByIgnore=${filteredByIgnore} ` +
-    `complexity=${estimatedComplexity}\n`,
-  );
+  return output;
 }
 
 // ---------------------------------------------------------------------------

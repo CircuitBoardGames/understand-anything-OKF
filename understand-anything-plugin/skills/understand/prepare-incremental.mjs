@@ -41,6 +41,7 @@ import { AnalysisReportSchema } from '../../packages/core/dist/schema.js';
 import { indexIncrementalGraph } from './incremental-graph-context.mjs';
 import { assertAnalysisInputs, captureAnalysisIdentity, readAnalysisConfiguration, stableDigest } from './analysis-resume.mjs';
 import { assertScanResult } from './scan-result-contract.mjs';
+import { scanProject } from './scan-project.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(__dirname, '../..');
@@ -67,7 +68,6 @@ const {
   recoverAnalysisPublication,
 } = core;
 
-const SCAN_SCRIPT = join(__dirname, 'scan-project.mjs');
 const IMPORT_SCRIPT = join(__dirname, 'extract-import-map.mjs');
 const GENERATED_ROOTS = new Set(['.ua', '.understand-anything']);
 const WHOLE_FILE_TYPES = new Set([
@@ -396,10 +396,9 @@ function analyzeInventoryChanges({
 }
 
 function runScan(projectRoot, outputPath, excludePatterns) {
-  const args = [SCAN_SCRIPT, projectRoot, outputPath, '--exclude-analysis-data'];
-  if (excludePatterns.length > 0) args.push('--exclude', excludePatterns.join(','));
-  run(process.execPath, args);
-  return readJson(outputPath);
+  const scan = scanProject(projectRoot, { excludePatterns, excludeAnalysisData: true });
+  atomicWriteJson(outputPath, scan);
+  return scan;
 }
 
 function refreshImportMap({ projectRoot, intermediateDir, previousScan, currentScan, analysisPaths }) {
