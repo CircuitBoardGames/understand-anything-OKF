@@ -4,6 +4,7 @@ import { FILE_SCOPE_CALLER } from "./types.js";
 import { traverse } from "./base-extractor.js";
 import ts from "typescript";
 import { collectValueFunctions, extractValueFunctions } from "./typescript-values.js";
+import { commonJsExports, requireBindings } from "./typescript-commonjs.js";
 
 function getStringValue(node: TreeSitterNode): string {
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, node.text,
@@ -173,6 +174,12 @@ export class TypeScriptExtractor implements LanguageExtractor {
     traverse(rootNode, (node) => {
       hasImportEquals ||= node.type === "import_require_clause" || node.type === "import_alias";
       hasJsx ||= node.type.startsWith("jsx_");
+      for (const exported of commonJsExports(node)) {
+        if (!exportedNames.has(exported.name)) {
+          exports.push(exported);
+          exportedNames.add(exported.name);
+        }
+      }
       if (node.type !== "call_expression") return;
       const callee = node.childForFieldName("function");
       const isRequire = callee?.type === "identifier" && callee.text === "require";
@@ -182,7 +189,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
       if (argument?.type !== "string") return;
       imports.push({
         source: getStringValue(argument),
-        specifiers: [],
+        specifiers: isRequire ? requireBindings(node) : [],
         lineNumber: node.startPosition.row + 1,
         ...(isRequire ? { isRequire: true } : { isDynamic: true }),
       });
@@ -317,6 +324,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
 
       case "lexical_declaration":
       case "variable_declaration":
+      case "expression_statement":
         this.extractVariableDeclarations(node, functions);
         break;
 
