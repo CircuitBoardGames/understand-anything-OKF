@@ -1318,16 +1318,21 @@ function useLayerDetailGraph() {
     [topo.filteredEdges, topo.nodeToContainer],
   );
 
+  const renderedContainers = useMemo(
+    () => new Set(expandedChildNodes.map((node) => node.parentId!)),
+    [expandedChildNodes],
+  );
+
   const expandedEdges = useMemo<Edge[]>(() => {
-    if (expandedContainers.size === 0) return topo.edges;
+    if (renderedContainers.size === 0) return topo.edges;
 
     const out: Edge[] = [];
     const seen = new Set<string>();
     for (const e of topo.edges) {
       const srcAtom = String(e.source);
       const tgtAtom = String(e.target);
-      const srcExpanded = expandedContainers.has(srcAtom);
-      const tgtExpanded = expandedContainers.has(tgtAtom);
+      const srcExpanded = renderedContainers.has(srcAtom);
+      const tgtExpanded = renderedContainers.has(tgtAtom);
       if (!srcExpanded && !tgtExpanded) {
         out.push(e);
         continue;
@@ -1353,7 +1358,7 @@ function useLayerDetailGraph() {
     // can see the wiring between sibling files inside an expanded folder.
     for (const e of topo.intraContainer) {
       const cid = topo.nodeToContainer.get(e.source);
-      if (!cid || !expandedContainers.has(cid)) continue;
+      if (!cid || !renderedContainers.has(cid)) continue;
       const key = `intra|${e.source}|${e.target}|${e.type}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1372,7 +1377,7 @@ function useLayerDetailGraph() {
     containerEdgeIndex,
     topo.intraContainer,
     topo.nodeToContainer,
-    expandedContainers,
+    renderedContainers,
   ]);
 
   const edges = useMemo(() => {
