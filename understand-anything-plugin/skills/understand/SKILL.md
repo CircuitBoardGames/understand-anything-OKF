@@ -58,27 +58,7 @@ Determine whether to run a full analysis or incremental update.
      - Verify the resolved path exists and is a directory (run `test -d <path>`). If it does not exist or is not a directory, report an error to the user and **STOP**.
      - Set `PROJECT_ROOT` to the resolved absolute path.
    - If no directory path argument is found, set `PROJECT_ROOT` to the current working directory.
-   - **Worktree redirect.** If `PROJECT_ROOT` is inside a git worktree (not the main checkout), redirect output to the main repository root. Worktrees managed by Claude Code are ephemeral — the data directory (`.ua/`, or legacy `.understand-anything/`) written there is destroyed when the session ends, taking the knowledge graph with it (issue #133). Detect a worktree by comparing `git rev-parse --git-dir` against `git rev-parse --git-common-dir`; in a normal checkout or submodule they resolve to the same path, in a worktree they differ and the parent of `--git-common-dir` is the main repo root.
-
-     ```bash
-     COMMON_DIR=$(git -C "$PROJECT_ROOT" rev-parse --git-common-dir 2>/dev/null)
-     GIT_DIR=$(git -C "$PROJECT_ROOT" rev-parse --git-dir 2>/dev/null)
-     if [ -n "$COMMON_DIR" ] && [ -n "$GIT_DIR" ]; then
-       COMMON_ABS=$(cd "$PROJECT_ROOT" && cd "$COMMON_DIR" 2>/dev/null && pwd -P)
-       GIT_ABS=$(cd "$PROJECT_ROOT" && cd "$GIT_DIR" 2>/dev/null && pwd -P)
-       if [ -n "$COMMON_ABS" ] && [ "$COMMON_ABS" != "$GIT_ABS" ]; then
-         MAIN_ROOT=$(dirname "$COMMON_ABS")
-         if [ -d "$MAIN_ROOT" ] && [ "${UNDERSTAND_NO_WORKTREE_REDIRECT:-0}" != "1" ]; then
-           echo "[understand] Detected git worktree at $PROJECT_ROOT"
-           echo "[understand] Redirecting output to main repo root: $MAIN_ROOT"
-           echo "[understand] (Set UNDERSTAND_NO_WORKTREE_REDIRECT=1 to keep PROJECT_ROOT as the worktree.)"
-           PROJECT_ROOT="$MAIN_ROOT"
-         fi
-       fi
-     fi
-     ```
-
-     Set `UNDERSTAND_NO_WORKTREE_REDIRECT=1` if you intentionally want a per-worktree graph (rare — most users want the redirect).
+   - **Preserve the requested source.** Keep `PROJECT_ROOT` at the requested worktree or subdirectory throughout scanning, analysis, Git metadata reads, and publication. Branch-only files and local edits belong to that source. Do not replace it with the main checkout. After successful publication, the worktree preservation helper exports artifacts into a separate durable archive under Git's common directory without changing the main checkout's graph.
 1.5. **Ensure the plugin is built.** Later phases invoke Node scripts that import `@understand-anything/core`. On a fresh install `packages/core/dist/` does not exist yet — build once.
 
    **Important:** do **not** assume the plugin root is simply two directories above the skill path string. In many installations `~/.agents/skills/understand` is a symlink into the real plugin checkout. Prefer runtime-provided plugin roots first (for Claude), then fall back to universal symlinks, skill symlink resolution, and common clone-based install paths.
@@ -144,7 +124,7 @@ Determine whether to run a full analysis or incremental update.
 
 2. Get the current git commit hash:
    ```bash
-   git rev-parse HEAD
+   git -C "$PROJECT_ROOT" rev-parse HEAD
    ```
 3. Create the intermediate and temp output directories:
    ```bash
@@ -761,7 +741,7 @@ This helper validates/deduplicates nodes and edges, reconciles layers/tour, and 
 - If this run never attempted lessons — review-only `--review` reruns that skip Phase 5 and scratch cleanup, for example — leave `$UA_DIR/code-lessons.json` untouched, even when a staged document left behind by an earlier interrupted run is present; abandoned staged lessons must not be published beside a saved tour.
 - `PARTIAL_UPDATE` never attempts lessons (it keeps the existing file untouched — see the Code Lessons section above), so with no staged document the served sidecar stays as-is.
 
-- Without `--review` and with `rerunReview !== true`, report the incremental summary and **STOP**. Do not run Phase 6 or the full-save Phase 7; this is what prevents the ordinary local update from paying for whole-graph review.
+- Without `--review` and with `rerunReview !== true`, run `node "$PLUGIN_ROOT/scripts/preserve-worktree-artifacts.mjs" "$PROJECT_ROOT"`, report its archive path when present together with the incremental summary, and **STOP**. An archive failure leaves the published graph intact and must be reported before ending the session. Do not run Phase 6 or the full-save Phase 7; this is what prevents the ordinary local update from paying for whole-graph review.
 - With `--review` or `rerunReview === true`, copy the newly saved `$UA_DIR/knowledge-graph.json` to `$UA_DIR/intermediate/assembled-graph.json`, then continue to the full graph-reviewer path in Phase 6. Preserve its `analysis` report verbatim; the finalizer clears a pending review failure after successful review. Do not run the inline default reviewer. Lessons were already published by the save gate above (or handled per its rules), so Phase 7's lesson publication is a **no-op** on this path.
 
 ---
@@ -868,7 +848,13 @@ Report to the user: `[Phase 7/7] Saving knowledge graph...`
 
    Then publish lessons under the same rules as **Lesson publication** in the incremental save gate — only when this run executed the Code Lessons step: if this run staged `$UA_DIR/intermediate/code-lessons.normalized.json`, atomically move it over `$UA_DIR/code-lessons.json`; if lessons were attempted but skipped or failed, delete a served `$UA_DIR/code-lessons.json` instead so no stale sidecar survives beside the new graph and tour. On runs that skipped Phase 5 (e.g. `--review` reruns on the same commit), leave `$UA_DIR/code-lessons.json` untouched — an abandoned staged document from an earlier interrupted run must not be published. **Exception — incremental `--review` runs:** when the incremental save gate already published this run's lessons (the staged document was moved at the gate), this step is a no-op: do not move anything, and do not treat the now-missing staged document as a failed attempt and delete the freshly published `$UA_DIR/code-lessons.json`.
 
-2. Clean up intermediate files only after successful publication, **preserving `scan-result.json`** for future incremental runs. Move scratch directories into a timestamped `.trash-*`; the delayed-purge step in Phase 0 reclaims them after seven days.
+2. Preserve worktree artifacts after successful publication and lesson updates:
+   ```bash
+   node "$PLUGIN_ROOT/scripts/preserve-worktree-artifacts.mjs" "$PROJECT_ROOT"
+   ```
+   For a linked worktree, the helper writes a separate immutable archive under `<git-common-dir>/understand-anything/worktree-archives/`, including source-root and Git metadata. Report the returned archive path; it survives removal of the worktree and never replaces the main checkout's artifacts. Normal checkouts need no archive. If preservation fails, report the error and keep the worktree and published files intact.
+
+   Then clean up intermediate files only after successful publication, **preserving `scan-result.json`** for future incremental runs. Move scratch directories into a timestamped `.trash-*`; the delayed-purge step in Phase 0 reclaims them after seven days.
    ```bash
    # Preserve scan-result.json — Phase 1's deterministic file inventory.
    # Future incremental runs (Phase 2 compute-batches.mjs --changed-files=…)

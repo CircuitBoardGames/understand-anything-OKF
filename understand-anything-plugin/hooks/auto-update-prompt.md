@@ -116,6 +116,8 @@ node "$PLUGIN_ROOT/skills/understand/prune-code-lessons.mjs" "$PROJECT_ROOT"
 
 The helper removes only entries whose file path has no node in the saved graph and leaves every surviving lesson's content untouched (the file is rewritten as normalized 2-space JSON). If the prune itself fails, report the warning and continue — the saved graph is already final and the idempotent helper can prune the orphans again on the next run; never roll the graph back for it.
 
+Run `node "$PLUGIN_ROOT/scripts/preserve-worktree-artifacts.mjs" "$PROJECT_ROOT"` after publication and lesson cleanup. Keep the requested worktree as the source root. Report the returned durable archive path when present; an archive failure must be reported while leaving the published graph intact.
+
 Report:
 
 - action taken;
