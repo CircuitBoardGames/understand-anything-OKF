@@ -56,6 +56,80 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
   };
 }
 
+describe('extract-import-map.mjs — Rails and Zeitwerk', () => {
+  let projectRoot;
+  afterEach(() => { if (projectRoot) rmSync(projectRoot, { recursive: true, force: true }); });
+  const scan = (source, analysisPaths) => {
+    projectRoot = setupTree(source);
+    return runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'ruby', fileCategory: 'code' })), ...(analysisPaths ? { analysisPaths } : {}) });
+  };
+
+  it('resolves lexical constants, concerns, associations, custom load paths and acronyms', () => {
+    const source = {
+      'config/application.rb': `config.autoload_paths << Rails.root.join("extras")`,
+      'config/initializers/inflections.rb': `ActiveSupport::Inflector.inflections(:en) { |inflect| inflect.acronym "API" }`,
+      'app/controllers/application_controller.rb': 'class ApplicationController; end',
+      'app/controllers/admin/partners_controller.rb': `module Admin; class PartnersController < ApplicationController; def show; Partner.find(1); ::Partner.find(2); Report.new; end; end; end`,
+      'app/models/admin/partner.rb': 'module Admin; class Partner; end; end',
+      'app/models/partner.rb': `class Partner; include Trackable; has_many :people; belongs_to :creator, class_name: "User"; belongs_to :subject, polymorphic: true; def sync; APIClient.new; end; end`,
+      'app/models/person.rb': 'class Person; belongs_to :partner; end',
+      'app/models/user.rb': 'class User; end',
+      'app/models/subject.rb': 'class Subject; end',
+      'app/models/concerns/trackable.rb': 'module Trackable; end',
+      'app/services/api_client.rb': 'class APIClient; end',
+      'extras/report.rb': 'class Report; end',
+    };
+    const result = scan(source);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['app/controllers/admin/partners_controller.rb']).toEqual([
+      'app/controllers/application_controller.rb', 'app/models/admin/partner.rb', 'app/models/partner.rb', 'extras/report.rb',
+    ]);
+    expect(result.output.importMap['app/models/partner.rb']).toEqual([
+      'app/models/concerns/trackable.rb', 'app/models/person.rb', 'app/models/user.rb', 'app/services/api_client.rb',
+    ]);
+    expect(result.output.importMap['app/models/person.rb']).toEqual(['app/models/partner.rb']);
+    expect(result.stderr).toContain('Unresolved association subject');
+  });
+
+  it('reports colliding constants and keeps independent Rails applications scoped', () => {
+    const result = scan({
+      'app/controllers/users_controller.rb': 'class UsersController; def show; User.find(1); end; end',
+      'app/models/user.rb': 'class User; end',
+      'app/services/user.rb': 'class User; end',
+      'other/config/application.rb': 'module Other; end',
+      'other/app/controllers/users_controller.rb': 'class UsersController; def show; User.find(1); end; end',
+      'other/app/models/user.rb': 'class User; end',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['app/controllers/users_controller.rb']).toEqual([]);
+    expect(result.output.importMap['other/app/controllers/users_controller.rb']).toEqual(['other/app/models/user.rb']);
+    expect(result.stderr).toContain('ambiguous Ruby constant User');
+  });
+
+  it('uses static Zeitwerk roots without executing project configuration or string contents', () => {
+    const result = scan({
+      'loader.rb': `require 'zeitwerk'; loader = Zeitwerk::Loader.new; loader.push_dir("src", namespace: Acme); raise "MUST NOT EXECUTE"`,
+      'src/widget.rb': 'module Acme; class Widget; end; end',
+      'client.rb': `require_relative 'support'; text = "require_relative 'phantom'"; Acme::Widget.new;`,
+      'support.rb': 'module Support; end',
+      'phantom.rb': 'module Phantom; end',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['src/widget.rb', 'support.rb'] });
+  });
+
+  it('invalidates a missing constant lookup when a declaration changes', () => {
+    const source = { 'app/models/client.rb': 'class Client; def run; Target.call; end; end', 'app/services/target.rb': 'class Wrong; end' };
+    const initial = scan(source, ['app/models/client.rb']);
+    expect(initial.output.importMap['app/models/client.rb']).toEqual([]);
+    writeFileSync(join(projectRoot, 'app/services/target.rb'), 'class Target; end');
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'ruby', fileCategory: 'code' })), analysisPaths: ['app/models/client.rb'] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['app/models/client.rb']).toEqual(['app/services/target.rb']);
+  });
+});
+
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
   it.each([false, true])('resolves referenced project ownership, cycles and inherited aliases (reverse=%s)', reverse => {
     const source = {

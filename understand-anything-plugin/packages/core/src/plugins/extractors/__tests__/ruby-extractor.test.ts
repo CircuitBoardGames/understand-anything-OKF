@@ -35,6 +35,33 @@ describe("RubyExtractor", () => {
     expect(extractor.languageIds).toEqual(["ruby"]);
   });
 
+  it("extracts lexical autoload facts and literal dependencies from the Ruby AST", () => {
+    const { tree, parser, root } = parse(`module Admin
+  class PartnersController < ApplicationController
+    belongs_to :owner, class_name: "User"
+    def show
+      require_relative "support"
+      Partner.find(1)
+      ::Account.find(2)
+      text = "Ghost.find and require 'phantom'"
+      require "#{dynamic}"
+    end
+  end
+end`);
+    const analysis = extractor.extractStructure(root);
+    expect(analysis.ruby.definitions).toEqual(["Admin", "Admin::PartnersController"]);
+    expect(analysis.ruby.references).toEqual([
+      { name: "ApplicationController", nesting: ["Admin"], lineNumber: 2 },
+      { name: "Partner", nesting: ["Admin::PartnersController", "Admin"], lineNumber: 6 },
+      { name: "::Account", nesting: ["Admin::PartnersController", "Admin"], lineNumber: 7 },
+    ]);
+    expect(analysis.ruby.associations[0]).toEqual({ name: "owner", className: "User", plural: false, polymorphic: false, nesting: ["Admin::PartnersController", "Admin"], lineNumber: 3 });
+    expect(analysis.ruby.requires).toEqual([{ kind: "relative", source: "support", lineNumber: 5 }]);
+    expect(analysis.imports).toEqual([{ source: "support", specifiers: ["support"], lineNumber: 5 }]);
+    tree.delete();
+    parser.delete();
+  });
+
   // ---- Functions / Methods ----
 
   describe("extractStructure - functions", () => {

@@ -12,6 +12,7 @@
     "@understand-anything/core": "workspace:*",
     "graphology": "~0.26.0",
     "graphology-communities-louvain": "^2.0.2",
+    "inflection": "3.0.2",
     "sax": "^1.5.0"
   },
   "devDependencies": {

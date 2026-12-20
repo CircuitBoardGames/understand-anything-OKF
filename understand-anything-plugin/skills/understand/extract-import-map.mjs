@@ -47,6 +47,7 @@ import { readFile } from 'node:fs/promises';
 import { AnalysisRuntime } from '../../scripts/lib/analysis-runtime.mjs';
 import { ResolutionCache } from '../../scripts/lib/resolution-cache.mjs';
 import { createHash } from 'node:crypto';
+import { buildRubyContext, resolveRubyDependencies } from './ruby-resolution.mjs';
 
 /**
  * Read a list of files concurrently while preserving result order. Failures
@@ -2268,45 +2269,7 @@ export function resolveDartImport(rawImport, file, _ctx) {
 //                                  app/foo/bar.rb, or foo/bar.rb (whichever
 //                                  exists)
 //
-// Tree-sitter's Ruby extractor uses a single `imports` field for both forms
-// and drops the method name, so we cannot tell them apart from the
-// extractor output alone. Instead we use a regex pass on the file content,
-// which preserves the method name as the discriminator.
-//
-// The two forms are unambiguous in source — both start with the method name
-// followed by a quoted argument — so a focused regex is reliable.
 // ---------------------------------------------------------------------------
-
-const RUBY_REQUIRE_RE =
-  /\b(require_relative|require)\s*\(?\s*(['"])([^'"`\n]+?)\2/g;
-
-/**
- * Strip Ruby line comments (`# ...` to end of line) before running the
- * require regex. Ruby has no block comments at this scope (=begin/=end
- * exists but is rare; tree-sitter would normally handle that). Like the JS
- * stripper, this doesn't try to honor string contents — it's a heuristic.
- */
-function stripRubyComments(content) {
-  return content.replace(/#[^\n]*/g, '');
-}
-
-/**
- * Return [{ kind: 'relative'|'absolute', source }] for every require /
- * require_relative call in a Ruby file.
- */
-function parseRubyImports(content) {
-  const out = [];
-  let m;
-  const stripped = stripRubyComments(content);
-  RUBY_REQUIRE_RE.lastIndex = 0;
-  while ((m = RUBY_REQUIRE_RE.exec(stripped)) !== null) {
-    out.push({
-      kind: m[1] === 'require_relative' ? 'relative' : 'absolute',
-      source: m[3],
-    });
-  }
-  return out;
-}
 
 /**
  * Resolve a single Ruby require. Returns array (0 or 1 match).
@@ -2814,6 +2777,7 @@ async function main() {
   const runtime = new AnalysisRuntime(projectRoot);
   const resolverVersion = createHash('sha256')
     .update(readFileSync(fileURLToPath(import.meta.url)))
+    .update(readFileSync(new URL('./ruby-resolution.mjs', import.meta.url)))
     .update(readFileSync(new URL('../../scripts/lib/resolution-cache.mjs', import.meta.url))).digest('hex');
   const resolutionCache = new ResolutionCache(projectRoot, resolverVersion);
   const failures = [];
@@ -2831,6 +2795,9 @@ async function main() {
   // `buildResolutionContext`.
   const ctx = await buildResolutionContext(projectRoot, files);
   failures.push(...ctx.failures);
+  if (treeSitterReady && analysisFiles.some(file => file.language === 'ruby')) {
+    Object.assign(ctx, await buildRubyContext(projectRoot, files, runtime));
+  }
   if (treeSitterReady) {
     ctx.csharp = await buildCSharpAnalysisContext(projectRoot, files, runtime);
   } else {
@@ -2901,16 +2868,14 @@ async function main() {
       resolved = await resolutionCache.resolve(file, content, ctx, runtime.revision(file), async (ctx) => {
         const resolvedSet = new Set();
 
-        // Ruby is the only language whose tree-sitter import field doesn't
-        // preserve the require vs require_relative discriminator, so the
-        // resolver needs the regex-parsed shape directly. All other tree-sitter
-        // languages get analyzed once and dispatched normally.
         if (file.language === 'ruby') {
-          for (const imp of parseRubyImports(content)) {
+          const ruby = ctx.rubyAnalyses.get(path);
+          for (const imp of ruby.requires) {
             for (const out of resolveRubyImport(imp, file, ctx)) {
               if (out && ctx.fileSet.has(out)) resolvedSet.add(out);
             }
           }
+          for (const out of resolveRubyDependencies(file, ruby, ctx)) resolvedSet.add(out);
         } else {
           const { analysis } = await runtime.analyze(file, content, (failure) => {
             throw new Error(failure.message);

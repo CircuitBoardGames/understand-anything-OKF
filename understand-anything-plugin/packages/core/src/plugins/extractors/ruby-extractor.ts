@@ -1,6 +1,7 @@
 import type { StructuralAnalysis, CallGraphEntry } from "../../types.js";
 import type { LanguageExtractor, TreeSitterNode } from "./types.js";
 import { findChild } from "./base-extractor.js";
+import { extractRubyDependencies, type RubyStructuralAnalysis } from "./ruby-dependencies.js";
 
 /**
  * Set of method names that Ruby uses for imports.
@@ -111,7 +112,7 @@ function getStringContent(node: TreeSitterNode): string {
 export class RubyExtractor implements LanguageExtractor {
   readonly languageIds = ["ruby"];
 
-  extractStructure(rootNode: TreeSitterNode): StructuralAnalysis {
+  extractStructure(rootNode: TreeSitterNode): RubyStructuralAnalysis {
     const functions: StructuralAnalysis["functions"] = [];
     const classes: StructuralAnalysis["classes"] = [];
     const imports: StructuralAnalysis["imports"] = [];
@@ -160,7 +161,8 @@ export class RubyExtractor implements LanguageExtractor {
       }
     }
 
-    return { functions, classes, imports, exports };
+    const ruby = extractRubyDependencies(rootNode);
+    return { functions, classes, imports: ruby.requires.map(imported => ({ source: imported.source, specifiers: [imported.source], lineNumber: imported.lineNumber })), exports, ruby };
   }
 
   extractCallGraph(rootNode: TreeSitterNode): CallGraphEntry[] {
