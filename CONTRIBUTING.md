@@ -98,7 +98,7 @@ A timeout raises an error immediately, including when a test expects the command
 to reject its input. These tests retain real Git repositories, parsers,
 subprocesses, durable writes, and publication assertions.
 
-CI partitions root tests into two disjoint Vitest shards on each platform. Lint,
+CI partitions root tests into three disjoint Vitest shards on each platform. Lint,
 core tests, browser validation, and Python tests run once per platform. Each root
 test step has 10 minutes and each job has 20 minutes. CI saves the JSON test
 results as `skill-test-results-<platform>-<shard>` artifacts for seven days.

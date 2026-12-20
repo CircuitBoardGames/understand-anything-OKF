@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        shard: [1, 2]
+        shard: [1, 2, 3]
     runs-on: ${{ matrix.os }}
     env:
       PYTHONDONTWRITEBYTECODE: '1'
@@ -72,7 +72,7 @@ jobs:
         timeout-minutes: 10
         env:
           NODE_COMPILE_CACHE: ${{ github.workspace }}/.private/validation/compile-cache
-        run: pnpm test --shard=${{ matrix.shard }}/2 --reporter=default --reporter=json --outputFile=.private/validation/skill-results.json
+        run: pnpm test --shard=${{ matrix.shard }}/3 --reporter=default --reporter=json --outputFile=.private/validation/skill-results.json
 
       - name: Upload test timings
         if: ${{ !cancelled() && hashFiles('.private/validation/skill-results.json') != '' }}
