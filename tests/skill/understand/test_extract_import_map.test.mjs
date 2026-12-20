@@ -227,6 +227,18 @@ describe('extract-import-map.mjs — Rails and Zeitwerk', () => {
     expect(result.output.importMap).toEqual({ 'client.rb': ['src/widget.rb', 'support.rb'] });
   });
 
+  it('resolves explicit Kernel require calls without accepting arbitrary receivers or dynamic paths', () => {
+    const result = scan({
+      'client.rb': `Kernel.require_relative 'support'; ::Kernel.require 'shared/logger'; loader.require_relative 'phantom'; Kernel.require PATH; Kernel.require "#{path}"; Kernel.require :phantom; text = "Kernel.require_relative 'phantom'"`,
+      'support.rb': 'module Support; end',
+      'lib/shared/logger.rb': 'module Shared; module Logger; end; end',
+      'phantom.rb': 'module Phantom; end',
+      'PATH.rb': 'module Ignored; end',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['lib/shared/logger.rb', 'support.rb'] });
+  });
+
   it('invalidates a missing constant lookup when a declaration changes', () => {
     const source = { 'app/models/client.rb': 'class Client; def run; Target.call; end; end', 'app/services/target.rb': 'class Wrong; end' };
     const initial = scan(source, ['app/models/client.rb']);

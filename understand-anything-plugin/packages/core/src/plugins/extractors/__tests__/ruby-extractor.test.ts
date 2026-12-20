@@ -62,6 +62,30 @@ end`);
     parser.delete();
   });
 
+  it("extracts literal Kernel dependencies without accepting other receivers or dynamic paths", () => {
+    const { tree, parser, root } = parse(`Kernel.require_relative 'support'
+::Kernel.require 'shared/logger'
+Kernel.require('json')
+::Kernel.require_relative('helper')
+loader.require_relative 'phantom'
+Other::Kernel.require 'phantom'
+Kernel.require path
+Kernel.require PATH
+Kernel.require "#{path}"
+Kernel.require :phantom
+text = "Kernel.require_relative 'phantom'"`);
+    const analysis = extractor.extractStructure(root);
+    expect(analysis.ruby.requires).toEqual([
+      { kind: "relative", source: "support", lineNumber: 1 },
+      { kind: "absolute", source: "shared/logger", lineNumber: 2 },
+      { kind: "absolute", source: "json", lineNumber: 3 },
+      { kind: "relative", source: "helper", lineNumber: 4 },
+    ]);
+    expect(analysis.imports.map(imported => imported.source)).toEqual(["support", "shared/logger", "json", "helper"]);
+    tree.delete();
+    parser.delete();
+  });
+
   // ---- Functions / Methods ----
 
   describe("extractStructure - functions", () => {

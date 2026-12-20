@@ -93,8 +93,8 @@ export function extractRubyDependencies(root: Node): RubyDependencies {
       const receiver = node.childForFieldName("receiver");
       const args = node.childForFieldName("arguments")?.namedChildren ?? [];
       const options = new Map(args.filter(arg => arg.type === "pair").map(pair => [literal(pair.childForFieldName("key")), pair.childForFieldName("value")]));
-      if (!receiver && (method === "require" || method === "require_relative")) {
-        const source = literal(args[0]);
+      if ((!receiver || ["Kernel", "::Kernel"].includes(constant(receiver) ?? "")) && (method === "require" || method === "require_relative")) {
+        const source = args[0]?.type === "string" ? literal(args[0]) : undefined;
         if (source !== undefined) output.requires.push({ kind: method === "require_relative" ? "relative" : "absolute", source, lineNumber: node.startPosition.row + 1 });
       }
       if ((!receiver || receiver.text === "self") && method && associations.has(method)) {
