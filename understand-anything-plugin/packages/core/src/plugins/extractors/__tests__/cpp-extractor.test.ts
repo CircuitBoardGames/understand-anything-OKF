@@ -1072,6 +1072,33 @@ int main() {
   // most header files with zero extracted symbols.
 
   describe("extractStructure - include guards and templates", () => {
+    it("preserves declarations and calls in every conditional branch inside a header guard", () => {
+      const { tree, parser, root } = parse(`#ifndef DETECTOR_HH
+#define DETECTOR_HH
+namespace physics {
+#if FAST_MODE
+class Fast { public: int read() { return sample(); } };
+#elif SAFE_MODE
+class Safe { public: int check() { return validate(); } };
+#else
+class Default { public: int run() { return execute(); } };
+#endif
+}
+#endif
+`);
+      expect(root.hasError).toBe(false);
+      const structure = extractor.extractStructure(root);
+      expect(structure.classes.map(entry => entry.name)).toEqual(["Fast", "Safe", "Default"]);
+      expect(structure.functions.map(entry => entry.name)).toEqual(["read", "check", "run"]);
+      expect(extractor.extractCallGraph(root)).toEqual([
+        { caller: "Fast::read", callee: "sample", lineNumber: 5 },
+        { caller: "Safe::check", callee: "validate", lineNumber: 7 },
+        { caller: "Default::run", callee: "execute", lineNumber: 9 },
+      ]);
+      tree.delete();
+      parser.delete();
+    });
+
     it("extracts declarations wrapped in an #ifndef include guard", () => {
       const { tree, parser, root } = parse(`
 #ifndef FOO_H
