@@ -43,7 +43,8 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Initialize validation directory
-        run: node -e "const fs = require('node:fs'); const path = require('node:path'); const directory = path.join(process.env.GITHUB_WORKSPACE, '.private', 'validation', 'tmp'); fs.mkdirSync(directory, { recursive: true }); fs.appendFileSync(process.env.GITHUB_ENV, ['TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES'].map(name => name + '=' + directory).join('\n') + '\n');"
+        run: |
+          node -e "const fs = require('node:fs'); const path = require('node:path'); const directory = path.join(process.env.GITHUB_WORKSPACE, '.private', 'validation', 'tmp'); fs.mkdirSync(directory, { recursive: true }); fs.appendFileSync(process.env.GITHUB_ENV, ['TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES'].map(name => name + '=' + directory).join('\n') + '\n');"
 
       - name: Install dependencies
         run: pnpm install
