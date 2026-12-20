@@ -12,14 +12,14 @@ const skill = resolve('understand-anything-plugin/skills/understand');
 const annotation = id => ({ id, summary: `Source declaration ${id}`, tags: ['source'], complexity: 'simple' });
 const edge = (source, target, type) => ({ source, target, type, direction: 'forward', weight: 1 });
 
-async function fixture(sources, fileCategory = 'code') {
+async function fixture(sources, fileCategory = 'code', language = 'typescript') {
   const root = mkdtempSync(join(tmpdir(), 'ua-source-relationships-'));
   roots.push(root);
   for (const [path, content] of Object.entries(sources)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   }
-  const files = Object.keys(sources).map(path => ({ path, language: path === 'Makefile' ? 'makefile' : 'typescript', fileCategory }));
+  const files = Object.keys(sources).map(path => ({ path, language: path === 'Makefile' ? 'makefile' : language, fileCategory }));
   const extraction = await extractStructure({ projectRoot: root, batchFiles: files });
   expect(extraction.analysisStatus).toBe('complete');
   const annotations = { nodes: extraction.results.flatMap(result => [
@@ -33,6 +33,23 @@ async function fixture(sources, fileCategory = 'code') {
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe('file-analysis relationship contract', () => {
+  it.each([
+    ['cpp', 'worker.cpp', 'run', 'class Worker { public: void run(); };\nvoid Worker::run() {}\n'],
+    ['rust', 'worker.rs', 'run', 'struct Worker {}\nimpl Worker {\n  fn run(&self) {}\n}\n'],
+    ['go', 'worker.go', 'Run', 'package worker\ntype Worker struct {}\nfunc (worker *Worker) Run() {}\n'],
+  ])('preserves file containment for %s methods defined outside their type range', async (language, path, methodName, source) => {
+    const context = await fixture({ [path]: source }, 'code', language);
+    const result = context.extraction.results[0];
+    const declaration = result.classes.find(entry => entry.name === 'Worker');
+    const method = result.functions.find(entry => entry.name === methodName);
+    expect(declaration.methods).toContain(methodName);
+    expect(method.startLine).toBeGreaterThan(declaration.endLine);
+    const graph = materializeAnalysis(context.root, context.extraction, context.annotations);
+    expect(graph.edges).toContainEqual(edge(`file:${path}`, `class:${path}:Worker`, 'contains'));
+    expect(graph.edges).toContainEqual(edge(`file:${path}`, `function:${path}:${methodName}`, 'contains'));
+    expect(graph.edges).not.toContainEqual(edge(`class:${path}:Worker`, `function:${path}:${methodName}`, 'contains'));
+  });
+
   it('preserves both React component owners with dependency and re-export relationships', async () => {
     const context = await fixture({
       'Parent.tsx': "import { Child } from './Child';\nexport function Parent() {\n  return <Child />;\n}\n",
