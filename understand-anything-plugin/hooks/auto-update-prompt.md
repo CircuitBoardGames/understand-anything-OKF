@@ -12,18 +12,21 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
    UA_DIR="$PROJECT_ROOT/$([ -d "$PROJECT_ROOT/.understand-anything" ] && echo .understand-anything || echo .ua)"
    ```
 
-2. Resolve `$PLUGIN_ROOT` from `$CLAUDE_PLUGIN_ROOT`, then `$DEVIN_PLUGIN_ROOT`, then the parent of the `hooks/` directory containing this prompt file (the path the hook told you to read — this covers Devin plugin installs, whose agent shell has no plugin-root variable), then `$HOME/.understand-anything-plugin`, validating that it contains `skills/understand/prepare-incremental.mjs`. If it cannot be found, report the error and **STOP** without changing metadata. Ensure core is built.
+2. Resolve `$PLUGIN_ROOT` from `$CLAUDE_PLUGIN_ROOT`, then `$DEVIN_PLUGIN_ROOT`, then the parent of the `hooks/` directory containing this prompt file (the path the hook told you to read — this covers Devin plugin installs, whose agent shell has no plugin-root variable), then `$HOME/.understand-anything-plugin`, validating that it contains `skills/understand/prepare-incremental.mjs`. If it cannot be found, report the error and **STOP** without changing metadata. Run `node "$PLUGIN_ROOT/scripts/check-core-build.mjs"`; any failure stops analysis until the reported rebuild and a successful preflight. Do not infer freshness from the existence of compiled files.
 3. Run `node "$PLUGIN_ROOT/skills/understand/recover-publication.mjs" "$PROJECT_ROOT"` before reading any baseline. A non-zero exit stops this invocation. Require `$UA_DIR/knowledge-graph.json` and `$UA_DIR/meta.json`. If either is missing, report that `/understand` must create a baseline and **STOP**.
-4. Read `analysisPolicy` from `$UA_DIR/fingerprints.json`. If the file or field is missing, or its value is not `raw-bytes-v2`, invoke `/understand --full` to rebuild the baseline and stop this incremental path. Otherwise read `gitCommitHash` from meta as `$LAST_COMMIT_HASH`; get `$HEAD_COMMIT` with `git rev-parse HEAD`. Read `analysis.status` from the graph. If the commits match and the status is not `partial`, report that the graph is current and **STOP**. A partial graph always continues to preparation so pending files and phases can be retried.
-5. Ensure core is built, then run the bundled helper with parameterized arguments:
+4. Read `analysisPolicy` from `$UA_DIR/fingerprints.json`. If the file or field is missing, or its value is not `raw-bytes-v3`, invoke `/understand --full` to rebuild the baseline and stop this incremental path. Otherwise read `gitCommitHash` from meta as `$LAST_COMMIT_HASH`; get `$HEAD_COMMIT` with `git rev-parse HEAD`. Read `analysis.status` from the graph. If the commits match and the status is not `partial`, report that the graph is current and **STOP**. A partial graph always continues to preparation so pending files and phases can be retried.
+5. Read the effective output language and analysis settings from `$UA_DIR/config.json`. Write `$UA_DIR/intermediate/analysis-config.json` with those resolved values, current exclusions, review setting, incremental mode, and any model/options passed to analyzers. Keep this configuration unchanged throughout the invocation. After the compiled-core preflight succeeds, run the bundled helper with parameterized arguments:
 
    ```bash
    node "$PLUGIN_ROOT/skills/understand/prepare-incremental.mjs" \
      "$PROJECT_ROOT" \
-     "$LAST_COMMIT_HASH"
+     "$LAST_COMMIT_HASH" \
+     --analysis-config "$UA_DIR/intermediate/analysis-config.json"
    ```
 
    The helper is authoritative for `git diff --name-status -z`, renames, spaces, POSIX normalization, the current scan/ignore rules, structural fingerprints, generated artifacts, and selective import-map refresh. Do not recreate or post-filter its decisions.
+
+   If the effective exclusions are non-empty, include `--exclude "$EXCLUDE_PATTERNS"` in this preparation command and record exactly those patterns in `analysis-config.json`.
 6. Read `$UA_DIR/intermediate/incremental-plan.json`.
 
    | Action | Required behavior |
@@ -32,6 +35,8 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
    | `PARTIAL_UPDATE` | Continue with targeted analysis. |
    | `ARCHITECTURE_UPDATE` | Continue with targeted analysis, then rerun architecture and tour. |
    | `FULL_UPDATE` | Immediately invoke `/understand --full`; do not patch the incremental baseline. |
+
+   Before dispatching incremental batches, run `node "$PLUGIN_ROOT/skills/understand/analysis-status.mjs" "$PROJECT_ROOT"`. Its JSON identifies absent, published, or active work and pending/completed batch indices. A non-zero exit stops the invocation; preserve all checkpoints. Only active work may resume. Complete batches still require merge and publication checks. A transition to `/understand --full` must resolve and record the full-mode configuration before its resume gate.
 
 7. **Resolve the stored output language.** Read `$UA_DIR/config.json`; if it has an `outputLanguage` field, construct `$LANGUAGE_DIRECTIVE` from it using the exact template in `/understand`'s language configuration step (the "Language directive template"). This hook has no user interaction, so the stored preference is the only source — never re-detect. If `config.json` is missing or has no `outputLanguage`, leave `$LANGUAGE_DIRECTIVE` unset and omit it from the lesson dispatch in Phase 3 (the writer treats the directive as optional).
 
@@ -43,7 +48,7 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
 
 ## Phase 1 — Targeted file analysis
 
-Label every dispatch, including symbol retries, as incremental. Omit the `Full analysis completion` line from the shared prompt template and do not call `complete-batch.mjs` for these batches.
+Label every dispatch, including symbol retries, as incremental. Replace the `Full analysis completion` line with the `complete-incremental-batch.mjs` receipt instruction from the shared prompt. Do not call the full-only `complete-batch.mjs` for these batches.
 
 Read `filesToAnalyze` and `preparedFailures` from the plan. Dispatch only `filesToAnalyze`; `filesToReanalyze` is the full coverage inventory and also includes prepared parser failures. Those failures are recorded in `incremental-failures.json` and `scan-result.json.importFailures`, and excluded from `changed-files.json`. Keep their original records, emit no nodes or edges for those files, and include the failures in the result summary. A subsequent preparation retries their parser before scheduling file analysis.
 
@@ -54,10 +59,14 @@ The dispatch list includes source files whose semantic edges targeted a pending 
 
   ```bash
   node "$PLUGIN_ROOT/skills/understand/compute-batches.mjs" "$PROJECT_ROOT" \
-    --changed-files="$UA_DIR/intermediate/changed-files.json"
+    --changed-files="$UA_DIR/intermediate/changed-files.json" \
+    --analysis-config="$UA_DIR/intermediate/analysis-config.json"
+  node "$PLUGIN_ROOT/skills/understand/prepare-structure.mjs" "$PROJECT_ROOT"
   ```
 
-  Dispatch file-analyzer for those batches only, using `agents/file-analyzer.md` and the batch prompt contract from the `/understand` skill. Include `previousSymbols` for each batch's files from `incremental-symbol-baseline.json`: old symbol IDs, names, types, paths, line ranges, and class containment. Existing symbols that still exist must survive significance filtering. Preserve each original batch index in its output filename. Retry a failed dispatch once. For each unresolved file, run `node "$PLUGIN_ROOT/skills/understand/record-incremental-failure.mjs" "$PROJECT_ROOT" file-analysis "<actual failure reason>" "<filePath>"`, using `structure` or `call-graph` for extraction failures. Remove failed files' nodes and incident edges from current batch outputs and retain successful results. Do not start another retry loop in this invocation.
+  Read `analysis-schedule.json` and dispatch only its pending `batches`; preserve verified `completedBatches` and their output parts. Resume requires matching source, scan, configuration, prompt/helper versions, compiled core, and receipts. Invalid inputs or receipts stop the run. Never infer completion from output filenames.
+
+  Dispatch file-analyzer using `agents/file-analyzer.md` and the batch prompt contract from the `/understand` skill. Include `previousSymbols` from `incremental-symbol-baseline.json` and each batch's `semanticContext`. These semantic candidates supply surviving target identities only; current changed source must justify every emitted relationship. Existing symbols that still exist must survive significance filtering. Preserve each original batch index. Retry a failed dispatch once. Remove failed files' nodes and incident edges, retain successful results, and write actual failures to `semantic-failures-<batchIndex>.json` with `stage`, `filePath`, and `message`. Complete every batch with `complete-incremental-batch.mjs <projectRoot> <batchIndex> <partCount> [failures.json]`; use partCount `0` only when all files failed and no output parts remain. Parallel analyzers must not modify shared failure records. Validated receipts combine failures and keep prepared/phase failures. Do not start another retry loop in this invocation.
 
 ## Phase 2 — Merge
 
@@ -83,9 +92,11 @@ If the report has `unresolvedFiles`, prepare one targeted symbol retry:
 node "$PLUGIN_ROOT/skills/understand/prepare-symbol-retry.mjs" "$PROJECT_ROOT"
 ```
 
-Dispatch only `batches[]` from `incremental-symbol-retry.json`, with the usual file-analyzer prompt and its supplied `files`, `batchIndex`, `batchImportData`, `neighborMap`, `previousSymbols`, and `missingSymbols`. Reanalyze those files completely. The helper preserves other merged results in `batch-0.json`, removes affected nodes and outgoing edges, and clears old numeric shards before repair. Current inbound edges from other files remain candidates until merge reconciles their replacement targets and drops dangling references. Rerun merge after this one repair. Never paste old nodes or semantic edges back into the candidate. The attempt is recorded for the base/head commits, even across repeated prepare calls.
+Read `incremental-symbol-retry.json` together with its pending `analysis-schedule.json` entries.
 
-If repair preparation fails, stop with diagnostics. If the repair dispatch or second symbol check still cannot account for a file, record its failure with `record-incremental-failure.mjs`, including the unresolved IDs and reason, remove that file's nodes and incident edges from current batches, and merge the remaining successful results. The failed file stays pending and receives no analyzed fingerprint. Other merge failures without eligible unresolved files stop immediately.
+Dispatch only pending retry batches, with the incremental prompt and its supplied `files`, `batchIndex`, `batchImportData`, `neighborMap`, `semanticContext`, `previousSymbols`, and `missingSymbols`. Reanalyze those files completely and record fresh `complete-incremental-batch.mjs` receipts. The helper preserves other merged results in `batch-0.json`, removes affected nodes and outgoing edges, and clears old numeric shards before repair. Current inbound edges from other files remain candidates until merge reconciles their replacement targets and drops dangling references. Rerun merge after this one repair. Never paste old nodes or semantic edges back into the candidate. The attempt is recorded for the base/head commits, even across repeated prepare calls.
+
+If repair preparation fails, stop with diagnostics. If the repair dispatch or second symbol check still cannot account for a file, add its unresolved IDs and reason to the batch's failure list, remove that file's nodes and incident edges, and renew its incremental completion receipt before merging the remaining successful results. Any changed output part requires a renewed receipt. The failed file stays pending and receives no analyzed fingerprint. Other merge failures without eligible unresolved files stop immediately.
 
 Languages without a deterministic structural parser (including `.sh`, `.ps1`, and `.bat`) cannot have missing symbols automatically confirmed as deleted. Callables without explicit class containment also require source verification when their IDs/names are unchanged, regardless of whether class nodes were emitted. These cases remain `unknown`; after the bounded retry, record the affected file as failed and omit it from the partial graph. Do not use supplemental LLM inspection or regex guesses to waive the gate.
 
@@ -115,6 +126,8 @@ node "$PLUGIN_ROOT/skills/understand/prune-code-lessons.mjs" "$PROJECT_ROOT"
 ```
 
 The helper removes only entries whose file path has no node in the saved graph and leaves every surviving lesson's content untouched (the file is rewritten as normalized 2-space JSON). If the prune itself fails, report the warning and continue — the saved graph is already final and the idempotent helper can prune the orphans again on the next run; never roll the graph back for it.
+
+Run `node "$PLUGIN_ROOT/scripts/preserve-worktree-artifacts.mjs" "$PROJECT_ROOT"` after publication and lesson cleanup. Keep the requested worktree as the source root. Report the returned durable archive path when present; an archive failure must be reported while leaving the published graph intact.
 
 Report:
 

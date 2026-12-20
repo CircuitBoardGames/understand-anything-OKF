@@ -68,7 +68,7 @@ function setupAmbiguousRingProject() {
   }));
   writeFileSync(
     join(root, '.understand-anything', 'intermediate', 'scan-result.json'),
-    JSON.stringify({ files, importMap }),
+    JSON.stringify({ files, totalFiles: files.length, importMap }),
   );
   return root;
 }
@@ -227,7 +227,7 @@ describe('compute-batches.mjs - invalid benchmark path options', () => {
     const changedPath = join(testRoot, 'changed files.txt');
     mkdirSync(projectRoot, { recursive: true });
     mkdirSync(dirname(scanPath), { recursive: true });
-    writeFileSync(scanPath, JSON.stringify({ files: [], importMap: {} }));
+    writeFileSync(scanPath, JSON.stringify({ files: [], totalFiles: 0, importMap: {} }));
     writeFileSync(changedPath, 'src/example.ts\n');
 
     const paths = {
@@ -814,6 +814,7 @@ describe('compute-batches.mjs — --changed-files', () => {
             fileCategory: 'code',
           }],
           importMap: { [sourcePath]: [] },
+          totalFiles: 1,
         }),
       );
       const changedPath = join(root, 'changed-files.json');

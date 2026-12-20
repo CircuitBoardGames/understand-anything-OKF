@@ -10,7 +10,25 @@ import { findChild, findChildren, getStringValue } from "./base-extractor.js";
  * is no `public` / `private` keyword to inspect — only the leading character.
  */
 function isExported(name: string): boolean {
-  return !name.startsWith("_");
+  return name.split(".").every(part => !part.startsWith("_"));
+}
+
+const CONSTRUCTOR_SIGNATURES = new Set([
+  "constructor_signature",
+  "constant_constructor_signature",
+  "factory_constructor_signature",
+  "redirecting_factory_constructor_signature",
+]);
+
+function findConstructorSignature(node: TreeSitterNode): TreeSitterNode | null {
+  return node.namedChildren.find(child => CONSTRUCTOR_SIGNATURES.has(child.type)) ?? null;
+}
+
+function functionLineRange(node: TreeSitterNode): [number, number] {
+  let sibling = node.nextNamedSibling;
+  while (sibling?.type === "comment") sibling = sibling.nextNamedSibling;
+  const end = sibling?.type === "function_body" ? sibling : node;
+  return [node.startPosition.row + 1, end.endPosition.row + 1];
 }
 
 /**
@@ -148,9 +166,9 @@ function pushMethod(
   methods.push(name);
   functions.push({
     name,
-    lineRange: [declNode.startPosition.row + 1, declNode.endPosition.row + 1],
+    lineRange: functionLineRange(declNode),
     params: extractParams(sig),
-    returnType: extractReturnType(sig),
+    returnType: CONSTRUCTOR_SIGNATURES.has(sig.type) ? undefined : extractReturnType(sig),
   });
   if (isExported(name)) {
     exports.push({ name, lineNumber: declNode.startPosition.row + 1 });
@@ -185,7 +203,7 @@ function uriText(uriNode: TreeSitterNode): string | null {
  * so it is skipped; the loop stops at the first identifier).
  */
 function constructorName(sig: TreeSitterNode): string | null {
-  const ids = findChildren(sig, "identifier");
+  const ids = findChildren(findChild(sig, "qualified") ?? sig, "identifier");
   if (ids.length === 0) return null;
   if (ids.length === 1) return ids[0].text;
   return `${ids[0].text}.${ids[1].text}`;
@@ -212,71 +230,13 @@ function collectClassBody(
     const member = body.child(i);
     if (!member) continue;
 
-    if (member.type === "method_signature") {
-      // Factory constructor lives inside method_signature.
-      const factory = findChild(member, "factory_constructor_signature");
-      if (factory) {
-        const name = constructorName(factory);
-        if (name) {
-          pushMethod(member, factory, name, methods, functions, exports);
-        }
-        continue;
-      }
-      // Getter (`int get value`) — wrapped in method_signature with a
-      // sibling function_body. The name is the only identifier in getter_signature.
-      const getter = findChild(member, "getter_signature");
-      if (getter) {
-        const name = extractFunctionName(getter);
-        if (name) pushMethod(member, getter, name, methods, functions, exports);
-        continue;
-      }
-      // Setter (`set value(int x)`) — wrapped in method_signature with a
-      // sibling function_body. The first identifier is the name; the
-      // formal_parameter_list holds the assigned value.
-      const setter = findChild(member, "setter_signature");
-      if (setter) {
-        const name = extractFunctionName(setter);
-        if (name) pushMethod(member, setter, name, methods, functions, exports);
-        continue;
-      }
-      // Concrete method: `method_signature > function_signature`.
-      const inner = findChild(member, "function_signature");
-      if (!inner) continue;
-      const name = extractFunctionName(inner);
-      if (!name) continue;
-      pushMethod(member, inner, name, methods, functions, exports);
-    } else if (member.type === "declaration") {
-      // Regular constructor: `declaration > constructor_signature`.
-      const ctor = findChild(member, "constructor_signature");
-      if (ctor) {
-        const name = constructorName(ctor);
-        if (name) {
-          pushMethod(member, ctor, name, methods, functions, exports);
-        }
-        continue;
-      }
-      // Abstract getter (`int get area;`) — `declaration > getter_signature`.
-      const absGetter = findChild(member, "getter_signature");
-      if (absGetter) {
-        const name = extractFunctionName(absGetter);
-        if (name) pushMethod(member, absGetter, name, methods, functions, exports);
-        continue;
-      }
-      // Abstract setter (`set width(int w);`) — `declaration > setter_signature`.
-      const absSetter = findChild(member, "setter_signature");
-      if (absSetter) {
-        const name = extractFunctionName(absSetter);
-        if (name) pushMethod(member, absSetter, name, methods, functions, exports);
-        continue;
-      }
-      // Abstract method declarations (e.g. `double area();`) appear as
-      // `declaration > function_signature` — not wrapped in `method_signature`.
-      const fnSig = findChild(member, "function_signature");
-      if (fnSig) {
-        const name = extractFunctionName(fnSig);
-        if (name) {
-          pushMethod(member, fnSig, name, methods, functions, exports);
-        }
+    if (member.type === "method_signature" || member.type === "declaration") {
+      const constructor = findConstructorSignature(member);
+      const signature = constructor ?? findChild(member, "function_signature")
+        ?? findChild(member, "getter_signature") ?? findChild(member, "setter_signature");
+      if (signature) {
+        const name = constructor ? constructorName(signature) : extractFunctionName(signature);
+        if (name) pushMethod(member, signature, name, methods, functions, exports);
         continue;
       }
       // Field declaration — surface initialized_identifier names as properties.
@@ -350,7 +310,7 @@ export class DartExtractor implements LanguageExtractor {
     if (!name) return;
     functions.push({
       name,
-      lineRange: [sig.startPosition.row + 1, sig.endPosition.row + 1],
+      lineRange: functionLineRange(sig),
       params: extractParams(sig),
       returnType: extractReturnType(sig),
     });
@@ -628,31 +588,18 @@ export class DartExtractor implements LanguageExtractor {
           pendingName = extractFunctionName(child);
           // Recurse into signature (no calls expected, but stay complete).
           walkSiblings(child);
-        } else if (child.type === "method_signature") {
-          // method_signature wraps one of:
-          //   function_signature           → normal method
-          //   getter_signature             → getter (with body)
-          //   setter_signature             → setter (with body)
-          //   constructor_signature        → constructor (with body)
-          //   factory_constructor_signature → factory (with body)
-          // All five carry the name as their first `identifier` child (factory
-          // ctors carry two — class + named — handled by `constructorName`).
-          // Without this dispatch, ctor/factory/getter/setter bodies were
-          // walked with an empty functionStack and their internal calls were
-          // dropped from the graph.
+        } else if (child.type === "method_signature" || child.type === "declaration") {
+          const constructor = findConstructorSignature(child);
           const fn =
             findChild(child, "function_signature") ??
             findChild(child, "getter_signature") ??
             findChild(child, "setter_signature");
-          if (fn) {
-            pendingName = extractFunctionName(fn);
-          } else {
-            const ctor =
-              findChild(child, "constructor_signature") ??
-              findChild(child, "factory_constructor_signature");
-            if (ctor) pendingName = constructorName(ctor);
-          }
+          pendingName = constructor ? constructorName(constructor) : fn ? extractFunctionName(fn) : null;
+          const constructorCaller = constructor && pendingName;
+          if (constructorCaller) functionStack.push(constructorCaller);
           walkSiblings(child);
+          if (constructorCaller) functionStack.pop();
+          if (child.type === "declaration") pendingName = null;
         } else if (child.type === "function_body") {
           // Consume pendingName: push for the duration of this body.
           const pushed = pendingName !== null;
@@ -692,26 +639,10 @@ export class DartExtractor implements LanguageExtractor {
    * affect the strategy since we only look at the preceding sibling, not the
    * parent type.
    *
-   * IMPORTANT: web-tree-sitter returns a NEW wrapper object each time `.child(i)`
-   * is called — node identity (`===`) does NOT work for sibling lookup. We
-   * compare by `startIndex` (byte offset) which is stable and unique per node.
    */
   private extractCalleeName(callSelector: TreeSitterNode): string | null {
-    const parent = callSelector.parent;
-    if (!parent) return null;
-
-    // Find this selector's index in the parent using startIndex (not ===).
-    let myIdx = -1;
-    for (let i = 0; i < parent.childCount; i++) {
-      const c = parent.child(i);
-      if (c && c.startIndex === callSelector.startIndex) {
-        myIdx = i;
-        break;
-      }
-    }
-    if (myIdx <= 0) return null;
-
-    const prev = parent.child(myIdx - 1);
+    let prev = callSelector.previousNamedSibling;
+    while (prev?.type === "comment") prev = prev.previousNamedSibling;
     if (!prev) return null;
 
     if (prev.type === "identifier") return prev.text;

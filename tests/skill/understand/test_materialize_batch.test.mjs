@@ -28,7 +28,7 @@ async function fixture() {
   writeFileSync(join(root, 'neighbor.ts'), 'export const marker = true;\n');
   const files = ['values.ts', 'neighbor.ts'].map(path => ({ path, language: 'typescript', fileCategory: 'code' }));
   const batch = { batchIndex: 1, files: [files[0]] };
-  save(join(inter, 'scan-result.json'), { files, totalFiles: files.length, failures: [] });
+  save(join(inter, 'scan-result.json'), { files, totalFiles: files.length, failures: [], importMap: { 'values.ts': [], 'neighbor.ts': [] } });
   save(join(inter, 'batches.json'), { totalBatches: 2, batches: [batch, { batchIndex: 10, files: [files[1]] }] });
   const identity = { runId: 'materialization-retry', manifestDigest: createHash('sha256').update(readFileSync(join(inter, 'batches.json'))).digest('hex') };
   save(join(inter, 'analysis-run.json'), identity);

@@ -35,6 +35,17 @@ describe("CSharpExtractor", () => {
     expect(extractor.languageIds).toEqual(["csharp"]);
   });
 
+  it.each([
+    ["namespace Example.Services; public class Request {}", ["Example", "Example.Services"]],
+    ["namespace Example { namespace Services { } namespace Models { class Item {} } }", ["Example", "Example.Models", "Example.Services"]],
+    ["namespace First.Empty {} namespace Second.Other {}", ["First", "First.Empty", "Second", "Second.Other"]],
+  ])("records declared namespaces independently of type declarations: %s", (source, expected) => {
+    const { tree, parser, root } = parse(source as string);
+    expect(extractor.extractStructure(root).namespaces).toEqual(expected);
+    tree.delete();
+    parser.delete();
+  });
+
   it("extracts type positions without treating tuple names or generic parameters as types", () => {
     const { tree, parser, root } = parse('namespace App; class Consumer<T> { (Payload Label, T Other) Run() { return default; } }');
     const references = extractor.extractStructure(root).typeReferences!;

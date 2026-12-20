@@ -29,20 +29,45 @@ function findPython() {
   throw new Error("Python 3 is required to run merge-batch-graphs.py tests");
 }
 
-function completeBatch(root, intermediate, expectedPaths) {
-  const files = expectedPaths.map(path => ({ path }));
-  const scanPath = join(intermediate, 'scan-result.json');
-  const scan = JSON.parse(readFileSync(scanPath, 'utf8'));
-  writeFileSync(scanPath, JSON.stringify({ ...scan, files, totalFiles: files.length }));
+function prepareRun(intermediate, files) {
   const manifestPath = join(intermediate, 'batches.json');
   writeFileSync(manifestPath, JSON.stringify({ totalBatches: 1, batches: [{ batchIndex: 1, files }] }));
   writeFileSync(join(intermediate, 'analysis-run.json'), JSON.stringify({
     runId: 'merge-test',
     manifestDigest: createHash('sha256').update(readFileSync(manifestPath)).digest('hex'),
   }));
+}
+
+function completeBatch(root, intermediate, expectedPaths) {
+  const scanPath = join(intermediate, 'scan-result.json');
+  const scan = JSON.parse(readFileSync(scanPath, 'utf8'));
+  const paths = [...new Set([...expectedPaths, ...Object.keys(scan.importMap), ...Object.values(scan.importMap).flat()])];
+  const files = paths.map(path => ({ path, fileCategory: path.endsWith('.json') ? 'config' : path.endsWith('.sql') ? 'data' : 'code' }));
+  const importMap = Object.fromEntries(paths.map(path => [path, scan.importMap[path] ?? []]));
+  writeFileSync(scanPath, JSON.stringify({ ...scan, files, totalFiles: files.length, importMap }));
+  prepareRun(intermediate, files);
+  const failuresPath = join(intermediate, 'file-failures.json');
+  writeFileSync(failuresPath, JSON.stringify(paths.filter(path => !expectedPaths.includes(path)).map(filePath => ({
+    filePath, stage: 'file-analysis', message: 'File analysis did not produce graph nodes',
+  }))));
   renameSync(join(intermediate, 'batch-0.json'), join(intermediate, 'batch-1.json'));
-  const completed = spawnSync(process.execPath, [join(dirname(MERGE_SCRIPT), 'complete-batch.mjs'), root, '1', '1'], { encoding: 'utf8' });
+  const completed = spawnSync(process.execPath, [join(dirname(MERGE_SCRIPT), 'complete-batch.mjs'), root, '1', '1', failuresPath], { encoding: 'utf8' });
   if (completed.status !== 0) throw new Error(`Batch completion failed: ${completed.stderr}`);
+}
+
+function runImportRecovery() {
+  const invocation = `import importlib.util, json, sys
+from pathlib import Path
+specification = importlib.util.spec_from_file_location("merge_graphs", sys.argv[1])
+merger = importlib.util.module_from_spec(specification)
+specification.loader.exec_module(merger)
+assembled = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+recovered, messages = merger.recover_imports_from_scan(assembled, Path(sys.argv[3]))
+print(json.dumps({"assembled": assembled, "recovered": recovered, "messages": messages}))`;
+  const result = spawnSync(PYTHON.command, [...PYTHON.args, '-c', invocation, MERGE_SCRIPT,
+    join(intermediateDir, 'batch-0.json'), join(intermediateDir, 'scan-result.json')], { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(`Import recovery failed: ${result.stderr}`);
+  return JSON.parse(result.stdout);
 }
 
 function runMerge(expectedPaths) {
@@ -202,6 +227,7 @@ describe("merge-batch-graphs.py imports recovery", () => {
       }),
     );
     // No scan-result.json written.
+    prepareRun(intermediateDir, ['src/a.py', 'src/b.py'].map(path => ({ path, fileCategory: 'code' })));
 
     const result = spawnSync(PYTHON.command, [...PYTHON.args, MERGE_SCRIPT, projectRoot], { encoding: 'utf8' });
     expect(result.status).not.toBe(0);
@@ -224,8 +250,9 @@ describe("merge-batch-graphs.py imports recovery", () => {
       }),
     );
 
-    const { assembled } = runMerge(['src/a.py']);
+    const { assembled } = runImportRecovery();
     expect(assembled.edges.filter((e) => e.type === "imports")).toHaveLength(0);
+    expect(() => runMerge(['src/a.py'])).toThrow('must not contain a self-import');
   });
 
   it.each([

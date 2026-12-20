@@ -41,16 +41,24 @@ const merge = root => {
   return result;
 };
 
-function fixture() {
+function fixture({ aSource = 'export const a = 1;\n' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'ua-full-contract-'));
   roots.push(root);
   const ua = join(root, '.ua');
   const inter = join(ua, 'intermediate');
   mkdirSync(inter, { recursive: true });
-  writeFileSync(join(root, 'a.ts'), 'export const a = 1;\n');
+  writeFileSync(join(root, 'a.ts'), aSource);
   writeFileSync(join(root, 'b.ts'), 'export const b = 2;\n');
   const result = run('scan-project.mjs', root, join(inter, 'scan-result.json'), '--exclude-analysis-data');
   expect(result.status, result.stderr).toBe(0);
+  const inventory = read(join(inter, 'scan-result.json'));
+  save(join(inter, 'inventory.json'), inventory);
+  save(join(inter, 'import-input.json'), { projectRoot: root, files: inventory.files });
+  const extracted = run('extract-import-map.mjs', join(inter, 'import-input.json'), join(inter, 'imports.json'));
+  expect(extracted.status, extracted.stderr).toBe(0);
+  save(join(inter, 'narrative.json'), { name: 'fixture', description: 'Fixture', languages: ['typescript'], frameworks: [] });
+  const assembled = run('assemble-scan-result.mjs', join(inter, 'inventory.json'), join(inter, 'imports.json'), join(inter, 'narrative.json'), join(inter, 'scan-result.json'));
+  expect(assembled.status, assembled.stderr).toBe(0);
   const scan = read(join(inter, 'scan-result.json'));
   const manifest = {
     totalBatches: 2,
@@ -95,11 +103,124 @@ function failSecondBatch(f) {
 }
 
 describe('full analysis publication contract', () => {
+  it('rejects configuration changes at direct full publication after completed batches', () => {
+    const fixtureData = fixture();
+    const configurationPath = join(fixtureData.inter, 'analysis-config.json');
+    save(configurationPath, { outputLanguage: 'en', mode: 'full' });
+    const computed = run('compute-batches.mjs', fixtureData.root, `--analysis-config=${configurationPath}`);
+    expect(computed.status, computed.stderr).toBe(0);
+    expect(read(join(fixtureData.inter, 'analysis-run.json')).inputIdentity).toBeTruthy();
+    const prepared = run('prepare-structure.mjs', fixtureData.root);
+    expect(prepared.status, prepared.stderr).toBe(0);
+    const manifest = read(join(fixtureData.inter, 'batches.json'));
+    for (const batch of manifest.batches) {
+      const semanticPath = join(fixtureData.inter, `semantic-${batch.batchIndex}.json`);
+      save(semanticPath, { nodes: batch.files.map(file => ({ id: `file:${file.path}`,
+        summary: `Exports a constant from ${file.path}`, tags: [], complexity: 'simple' })), edges: [] });
+      const materialized = run('materialize-batch.mjs', fixtureData.root,
+        join(fixtureData.inter, `structure-${batch.batchIndex}.json`), semanticPath,
+        join(fixtureData.inter, `batch-${batch.batchIndex}.json`));
+      expect(materialized.status, materialized.stderr).toBe(0);
+      const output = JSON.parse(materialized.stdout);
+      expect(output.failures).toEqual([]);
+      const completed = run('complete-batch.mjs', fixtureData.root, String(batch.batchIndex), String(output.partCount));
+      expect(completed.status, completed.stderr).toBe(0);
+    }
+    const merged = merge(fixtureData.root);
+    expect(merged.status, merged.stderr).toBe(0);
+    const candidate = read(join(fixtureData.inter, 'assembled-graph.json'));
+    candidate.project = fixtureData.graph.project;
+    save(join(fixtureData.inter, 'assembled-graph.json'), candidate);
+    save(configurationPath, { outputLanguage: 'zh', mode: 'full' });
+    expect(expectUnpublished(fixtureData).stderr).toContain('Analysis inputs changed');
+    save(configurationPath, { outputLanguage: 'en', mode: 'full' });
+    const finalized = run('finalize-full.mjs', fixtureData.root);
+    expect(finalized.status, finalized.stderr).toBe(0);
+  });
+
+  it.each(['step', 'flow', 'domain'])('keeps architecture and tour validation enabled with a %s node', type => {
+    const fixtureData = fixture();
+    fixtureData.graph.nodes.push({ id: `${type}:build`, type, name: 'build', summary: 'Build context', tags: ['build'], complexity: 'simple' });
+    save(join(fixtureData.inter, 'assembled-graph.json'), fixtureData.graph);
+    const result = run('validate-review.mjs', fixtureData.root, 'full');
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('Architecture layers are missing without a recorded failure');
+    expect(result.stderr).toContain('Tour is missing without a recorded failure');
+  });
+
+  it('rejects cross-file source containment at full publication', () => {
+    const fixtureData = fixture();
+    fixtureData.graph.edges.push({ source: 'file:a.ts', target: 'file:b.ts', type: 'contains', direction: 'forward', weight: 1 });
+    save(join(fixtureData.inter, 'assembled-graph.json'), fixtureData.graph);
+    expect(expectUnpublished(fixtureData).stderr).toContain('Invalid source contains relationship');
+  });
+
+  it('rejects cross-file source containment at direct review publication', () => {
+    const fixtureData = fixture();
+    const initial = run('finalize-full.mjs', fixtureData.root);
+    expect(initial.status, initial.stderr).toBe(0);
+    const previous = readFileSync(join(fixtureData.ua, 'knowledge-graph.json'), 'utf8');
+    const graph = JSON.parse(previous);
+    graph.edges.push({ source: 'file:a.ts', target: 'file:b.ts', type: 'contains', direction: 'forward', weight: 1 });
+    save(join(fixtureData.inter, 'assembled-graph.json'), graph);
+    expect(run('finalize-review.mjs', fixtureData.root).stderr).toContain('Invalid source contains relationship');
+    expect(readFileSync(join(fixtureData.ua, 'knowledge-graph.json'), 'utf8')).toBe(previous);
+  });
+
+  it.each(['b.ts', undefined])('rejects failed-file placeholders with filePath %s before full publication', filePath => {
+    const fixtureData = fixture();
+    failSecondBatch(fixtureData);
+    fixtureData.graph.nodes.push({ id: 'function:b.ts:b', type: 'function', name: 'b', filePath,
+      summary: 'No summary available', tags: ['untagged'], complexity: 'moderate' });
+    save(join(fixtureData.inter, 'assembled-graph.json'), fixtureData.graph);
+    const expected = filePath ? 'outside completed files' : 'requires filePath';
+    expect(run('validate-full-analysis.mjs', fixtureData.root, join(fixtureData.inter, 'assembled-graph.json')).stderr).toContain(expected);
+    expect(run('validate-review.mjs', fixtureData.root, 'full').stderr).toContain(expected);
+    expect(expectUnpublished(fixtureData).stderr).toContain(expected);
+  });
+
+  it.each(['b.ts', undefined])('rejects failed-file placeholders with filePath %s during published review', filePath => {
+    const fixtureData = fixture();
+    failSecondBatch(fixtureData);
+    const published = run('finalize-full.mjs', fixtureData.root);
+    expect(published.status, published.stderr).toBe(0);
+    const previous = readFileSync(join(fixtureData.ua, 'knowledge-graph.json'), 'utf8');
+    const reviewed = JSON.parse(previous);
+    reviewed.nodes.push({ id: 'function:b.ts:b', type: 'function', name: 'b', filePath,
+      summary: 'No summary available', tags: ['untagged'], complexity: 'moderate' });
+    save(join(fixtureData.inter, 'assembled-graph.json'), reviewed);
+    const expected = filePath ? 'outside completed files' : 'requires filePath';
+    expect(run('validate-review.mjs', fixtureData.root, 'published').stderr).toContain(expected);
+    expect(run('finalize-review.mjs', fixtureData.root).stderr).toContain(expected);
+    expect(readFileSync(join(fixtureData.ua, 'knowledge-graph.json'), 'utf8')).toBe(previous);
+  });
+
+  it('carries verified failure coverage to the reviewer and permits grounded completed-file recovery', () => {
+    const fixtureData = fixture({ aSource: 'export function a() { return 1; }\n' });
+    failSecondBatch(fixtureData);
+    const validated = run('validate-full-analysis.mjs', fixtureData.root);
+    expect(validated.status, validated.stderr).toBe(0);
+    expect(read(join(fixtureData.inter, 'analysis-failures.json'))).toEqual({
+      runId: 'analysis-run', failedFiles: ['b.ts'], completedFiles: ['a.ts'],
+      failures: [{ stage: 'file-analysis', filePath: 'b.ts', message: 'Agent failed after two attempts' }],
+    });
+    fixtureData.graph.nodes.push({ id: 'function:a.ts:a', type: 'function', name: 'a', filePath: 'a.ts',
+      summary: 'Returns one', tags: ['function'], complexity: 'simple' });
+    save(join(fixtureData.inter, 'assembled-graph.json'), fixtureData.graph);
+    const finalized = run('finalize-full.mjs', fixtureData.root);
+    expect(finalized.status, finalized.stderr).toBe(0);
+    const published = read(join(fixtureData.ua, 'knowledge-graph.json'));
+    expect(published.nodes.map(item => item.filePath)).toEqual(['a.ts', 'a.ts']);
+    expect(published.analysis.completedFiles).toEqual(['a.ts']);
+    expect(published.analysis.status).toBe('partial');
+  });
+
   it('rejects a stable dirty source snapshot as a Git baseline', () => {
     const f = fixture();
     trackFixture(f);
     writeFileSync(join(f.root, 'a.ts'), 'export const a = 99;\n');
-    expect(run('scan-project.mjs', f.root, join(f.inter, 'scan-result.json'), '--exclude-analysis-data').status).toBe(0);
+    expect(run('scan-project.mjs', f.root, join(f.inter, 'inventory.json'), '--exclude-analysis-data').status).toBe(0);
+    expect(run('assemble-scan-result.mjs', join(f.inter, 'inventory.json'), join(f.inter, 'imports.json'), join(f.inter, 'narrative.json'), join(f.inter, 'scan-result.json')).status).toBe(0);
     expect(expectUnpublished(f).stderr).toContain('Working tree has relevant uncommitted changes');
   });
 
@@ -332,6 +453,8 @@ describe('full analysis publication contract', () => {
     const f = fixture();
     f.scan.files = f.scan.files.filter(file => file.path !== 'b.ts');
     f.scan.totalFiles = 1;
+    delete f.scan.importMap['b.ts'];
+    delete f.scan.namespaceImportMap?.['b.ts'];
     save(join(f.inter, 'scan-result.json'), f.scan);
     f.manifest.batches.pop();
     f.manifest.totalBatches = 1;

@@ -1181,6 +1181,72 @@ def build_whole_file_node_index(
 
     return index, warnings
 
+def materialize_csharp_namespaces(
+    assembled: dict[str, Any], scan: dict[str, Any], file_nodes: dict[str, str]
+) -> tuple[int, int]:
+    if "namespaceImportMap" not in scan and "csharpNamespaces" not in scan:
+        return 0, 0
+    namespaces = scan["csharpNamespaces"]
+    namespace_imports = scan["namespaceImportMap"]
+    retained = {
+        namespace_id: (metadata, [path for path in metadata["declaringFiles"] if path in file_nodes])
+        for namespace_id, metadata in namespaces.items()
+    }
+    retained = {namespace_id: value for namespace_id, value in retained.items() if value[1]}
+    project_ids = {f"module:csharp-project:{metadata['projectPath']}" for metadata, _paths in retained.values()}
+    retained_ids = set(retained) | project_ids
+    managed_prefixes = ("module:csharp-project:", "module:csharp-namespace:")
+    managed_ids = {node["id"] for node in assembled["nodes"] if node["id"].startswith(managed_prefixes)}
+    for node in assembled["nodes"]:
+        if node["id"] in managed_ids and node["type"] != "module":
+            raise ValueError(f"C# namespace module ID has incompatible type: {node['id']}")
+    removed_ids = managed_ids - retained_ids
+    assembled["nodes"] = [node for node in assembled["nodes"] if node["id"] not in removed_ids]
+    assembled["edges"] = [edge for edge in assembled["edges"]
+                          if edge["source"] not in removed_ids and edge["target"] not in removed_ids
+                          and not (edge["type"] == "contains" and edge["source"] in managed_ids)
+                          and not (edge["type"] == "imports" and edge["target"].startswith("module:csharp-namespace:"))]
+    node_ids = {node["id"] for node in assembled["nodes"]}
+    edge_ids = {(edge["source"], edge["target"], edge["type"]) for edge in assembled["edges"]}
+    added_nodes = 0
+    added_edges = 0
+
+    def add_module(node_id: str, name: str, summary: str, category: str) -> None:
+        nonlocal added_nodes
+        if node_id not in node_ids:
+            assembled["nodes"].append({"id": node_id, "type": "module", "name": name,
+                                       "summary": summary, "tags": ["csharp", category], "complexity": "moderate"})
+            node_ids.add(node_id)
+            added_nodes += 1
+
+    def add_edge(source: str, target: str, edge_type: str) -> None:
+        nonlocal added_edges
+        key = (source, target, edge_type)
+        if source != target and key not in edge_ids:
+            assembled["edges"].append({"source": source, "target": target, "type": edge_type,
+                                       "direction": "forward", "weight": 1.0 if edge_type == "contains" else 0.7})
+            edge_ids.add(key)
+            added_edges += 1
+
+    for namespace_id, (metadata, declaring_files) in retained.items():
+        project_path = metadata["projectPath"]
+        project_id = f"module:csharp-project:{project_path}"
+        project_name = project_path or "Project root"
+        namespace_name = metadata["name"] or "Global namespace"
+        add_module(project_id, project_name, f"C# project {project_name}.", "project")
+        add_module(namespace_id, namespace_name, f"C# namespace {namespace_name} in {project_name}.", "namespace")
+        add_edge(project_id, namespace_id, "contains")
+        for path in declaring_files:
+            add_edge(namespace_id, file_nodes[path], "contains")
+    for path, targets in namespace_imports.items():
+        if path not in file_nodes:
+            continue
+        for namespace_id in targets:
+            if namespace_id in retained:
+                add_edge(file_nodes[path], namespace_id, "imports")
+    return added_nodes, added_edges
+
+
 def recover_imports_from_scan(
     assembled: dict[str, Any],
     scan_result_path: Path,
@@ -1256,6 +1322,9 @@ def recover_imports_from_scan(
             f"  Skipped {skipped_no_tgt_node} importMap target paths "
             f"with no whole-file node in graph"
         )
+    namespace_nodes, namespace_edges = materialize_csharp_namespaces(assembled, scan, file_path_to_node_id)
+    if "csharpNamespaces" in scan:
+        lines.append(f"  Materialized {namespace_nodes} C# project/namespace modules and {namespace_edges} bounded namespace edges")
     return recovered, lines
 
 
@@ -2263,6 +2332,9 @@ def main() -> None:
     full_validator = Path(__file__).resolve().with_name("validate-full-analysis.mjs")
     if not incremental:
         subprocess.run(["node", str(full_validator), str(project_root)], check=True)
+    else:
+        incremental_validator = Path(__file__).resolve().with_name("validate-incremental-batches.mjs")
+        subprocess.run(["node", str(incremental_validator), str(project_root)], check=True)
 
     # Discover batch files, sorted by numeric index (not lexicographic).
     # `batch-existing.json` is the documented incremental baseline and must

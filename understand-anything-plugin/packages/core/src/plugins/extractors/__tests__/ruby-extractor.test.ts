@@ -35,6 +35,123 @@ describe("RubyExtractor", () => {
     expect(extractor.languageIds).toEqual(["ruby"]);
   });
 
+  it.each(["class Ghost; end\nclass Broken <", "class Ghost\n  def run\n"])("rejects recovered syntax errors before returning Ruby dependency facts: %s", source => {
+    const { tree, parser, root } = parse(source);
+    expect(root.hasError).toBe(true);
+    expect(() => extractor.extractStructure(root)).toThrow(/Ruby parse failed/);
+    tree.delete();
+    parser.delete();
+  });
+
+  it("extracts lexical autoload facts and literal dependencies from the Ruby AST", () => {
+    const { tree, parser, root } = parse(`module Admin
+  class PartnersController < ApplicationController
+    belongs_to :owner, class_name: "User"
+    def show
+      require_relative "support"
+      Partner.find(1)
+      ::Account.find(2)
+      text = "Ghost.find and require 'phantom'"
+      require "#{dynamic}"
+    end
+  end
+end`);
+    const analysis = extractor.extractStructure(root);
+    expect(analysis.ruby.definitions).toEqual(["Admin", "Admin::PartnersController"]);
+    expect(analysis.ruby.references).toEqual([
+      { name: "ApplicationController", nesting: ["Admin"], lineNumber: 2 },
+      { name: "Partner", nesting: ["Admin::PartnersController", "Admin"], lineNumber: 6 },
+      { name: "::Account", nesting: ["Admin::PartnersController", "Admin"], lineNumber: 7 },
+    ]);
+    expect(analysis.ruby.associations[0]).toEqual({ name: "owner", className: "User", plural: false, polymorphic: false, nesting: ["Admin::PartnersController", "Admin"], lineNumber: 3 });
+    expect(analysis.ruby.requires).toEqual([{ kind: "relative", source: "support", lineNumber: 5 }]);
+    expect(analysis.imports).toEqual([{ source: "support", specifiers: ["support"], lineNumber: 5 }]);
+    tree.delete();
+    parser.delete();
+  });
+
+  it("extracts literal Kernel dependencies without accepting other receivers or dynamic paths", () => {
+    const { tree, parser, root } = parse(`Kernel.require_relative 'support'
+::Kernel.require 'shared/logger'
+Kernel.require('json')
+::Kernel.require_relative('helper')
+loader.require_relative 'phantom'
+Other::Kernel.require 'phantom'
+Kernel.require path
+Kernel.require PATH
+Kernel.require "#{path}"
+Kernel.require :phantom
+text = "Kernel.require_relative 'phantom'"`);
+    const analysis = extractor.extractStructure(root);
+    expect(analysis.ruby.requires).toEqual([
+      { kind: "relative", source: "support", lineNumber: 1 },
+      { kind: "absolute", source: "shared/logger", lineNumber: 2 },
+      { kind: "absolute", source: "json", lineNumber: 3 },
+      { kind: "relative", source: "helper", lineNumber: 4 },
+    ]);
+    expect(analysis.imports.map(imported => imported.source)).toEqual(["support", "shared/logger", "json", "helper"]);
+    tree.delete();
+    parser.delete();
+  });
+
+  it("retains loader identities for roots, aliases and static inflections", () => {
+    const { tree, parser, root } = parse(`first = Zeitwerk::Loader.new
+first.push_dir('first', namespace: A)
+alias_loader = first
+alias_loader.inflector.inflect('api' => 'API')
+second = Zeitwerk::Loader.new
+second.push_dir('second', namespace: B)
+second.inflector.inflect({ 'api' => 'Api' })
+second.inflector.inflect(mapping)
+first.inflector = custom`);
+    const analysis = extractor.extractStructure(root);
+    const [first, second] = analysis.ruby.loadPaths;
+    expect(first).toEqual({ path: "first", namespace: "A", loader: "root:first" });
+    expect(second).toEqual({ path: "second", namespace: "B", loader: "root:second" });
+    expect(analysis.ruby.inflections).toEqual([[first.loader, "api", "API"], [second.loader, "api", "Api"]]);
+    expect(analysis.ruby.unresolvedLoaders).toEqual([second.loader, first.loader]);
+    expect(analysis.ruby.diagnostics).toEqual(["Dynamic loader inflections at line 8", "Dynamic loader inflector at line 9"]);
+    tree.delete();
+    parser.delete();
+  });
+
+  it("accepts only literal string autoload paths and join segments", () => {
+    const { tree, parser, root } = parse(`ROOT = 'actual'
+loader = Zeitwerk::Loader.new
+loader.push_dir(ROOT)
+config.autoload_paths << Rails.root.join(ROOT)
+config.autoload_paths << Rails.root.join('prefix', ROOT)
+loader.push_dir(:extras)
+loader.push_dir('literal')
+config.autoload_paths << Rails.root.join('literal', 'nested')`);
+    const analysis = extractor.extractStructure(root);
+    expect(analysis.ruby.loadPaths.map(entry => entry.path)).toEqual(["literal", "literal/nested"]);
+    expect(analysis.ruby.diagnostics).toEqual([
+      "Dynamic autoload path at line 3",
+      "Dynamic autoload path at line 4",
+      "Dynamic autoload path at line 5",
+      "Dynamic autoload path at line 6",
+    ]);
+    tree.delete();
+    parser.delete();
+  });
+
+  it("does not infer loader identities from dynamic construction, reassignment or cyclic aliases", () => {
+    const { tree, parser, root } = parse(`loader = build_loader()
+loader.push_dir('dynamic')
+first = second
+second = first
+first.push_dir('cycle')
+reassigned = Zeitwerk::Loader.new
+reassigned = other
+reassigned.push_dir('reassigned')`);
+    const analysis = extractor.extractStructure(root);
+    expect(analysis.ruby.loadPaths).toEqual([]);
+    expect(analysis.ruby.diagnostics).toHaveLength(3);
+    tree.delete();
+    parser.delete();
+  });
+
   // ---- Functions / Methods ----
 
   describe("extractStructure - functions", () => {

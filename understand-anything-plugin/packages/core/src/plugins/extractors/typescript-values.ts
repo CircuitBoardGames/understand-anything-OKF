@@ -1,5 +1,7 @@
 import type { TreeSitterNode as Node } from "./types.js";
 import { getStringValue } from "./base-extractor.js";
+import { commonJsExportName } from "./typescript-commonjs.js";
+import { createTypeScriptBindings, type TypeScriptBindings } from "./typescript-bindings.js";
 
 const VALUE_FUNCTIONS = new Set(["arrow_function", "function_expression", "function", "generator_function", "method_definition"]);
 const TRANSPARENT_VALUES = new Set(["parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression"]);
@@ -12,14 +14,17 @@ export interface ValueFunction {
 }
 
 /** 共享函数身份，使结构、调用关系和符号证据使用相同的 AST 节点。 */
-export function extractValueFunctions(declaration: Node): ValueFunction[] {
+export function extractValueFunctions(declaration: Node, bindings: TypeScriptBindings): ValueFunction[] {
   const functions: ValueFunction[] = [];
-  for (const declarator of declaration.namedChildren) {
-    if (declarator.type !== "variable_declarator") continue;
-    const name = declarator.childForFieldName("name");
-    const value = declarator.childForFieldName("value");
-    if (name?.type !== "identifier" || !value) continue;
-    const pending = [{ node: value, path: name.text, bound: true }];
+  const defaultValue = declaration.type === "export_statement" ? declaration.childForFieldName("value") : null;
+  for (const declarator of defaultValue ? [declaration] : declaration.namedChildren) {
+    const assignment = declarator.type === "assignment_expression";
+    if (!defaultValue && !assignment && declarator.type !== "variable_declarator") continue;
+    const binding = declarator.childForFieldName(assignment ? "left" : "name");
+    const name = defaultValue ? "default" : assignment ? commonJsExportName(binding, bindings) : binding?.type === "identifier" ? binding.text : undefined;
+    const value = defaultValue ?? declarator.childForFieldName(assignment ? "right" : "value");
+    if (name === undefined || !value) continue;
+    const pending = [{ node: value, path: assignment && name === "default" && value.type === "object" ? "" : name, bound: true }];
     while (pending.length) {
       const { node, path, bound } = pending.pop()!;
       if (VALUE_FUNCTIONS.has(node.type)) {
@@ -35,7 +40,7 @@ export function extractValueFunctions(declaration: Node): ValueFunction[] {
           const key = field.childForFieldName("key") ?? field.childForFieldName("name");
           if (!key || !["property_identifier", "identifier", "string", "number"].includes(key.type)) continue;
           const property = key.type === "string" ? getStringValue(key) : key.text;
-          const suffix = /^[A-Za-z_$][\w$]*$/.test(property) ? `.${property}` : `[${JSON.stringify(property)}]`;
+          const suffix = /^[A-Za-z_$][\w$]*$/.test(property) ? `${path ? "." : ""}${property}` : `[${JSON.stringify(property)}]`;
           const child = field.type === "method_definition" ? field : field.childForFieldName("value");
           if (child) children.push({ node: child, path: path + suffix, bound: false });
         }
@@ -47,8 +52,7 @@ export function extractValueFunctions(declaration: Node): ValueFunction[] {
         }
       } else if (node.type === "call_expression" || node.type === "new_expression") {
         const callee = node.childForFieldName("function");
-        const calleeName = callee?.type === "member_expression" ? callee.childForFieldName("property")?.text : callee?.text;
-        const component = node.type === "call_expression" && ["memo", "forwardRef"].includes(calleeName ?? "");
+        const component = node.type === "call_expression" && bindings.isReactWrapper(callee);
         const args = node.childForFieldName("arguments")?.namedChildren.filter(child => child.type !== "comment") ?? [];
         for (const [index, arg] of args.entries()) {
           const aliasesBinding = bound && component && index === 0;
@@ -64,11 +68,16 @@ export function extractValueFunctions(declaration: Node): ValueFunction[] {
 
 export function collectValueFunctions(root: Node): Map<number, ValueFunction> {
   const values = new Map<number, ValueFunction>();
+  const bindings = createTypeScriptBindings(root);
   for (const statement of root.namedChildren) {
+    if (statement.type === "export_statement" && statement.childForFieldName("value")) {
+      for (const value of extractValueFunctions(statement, bindings)) values.set(value.node.id, value);
+      continue;
+    }
     const declarations = statement.type === "export_statement" ? statement.namedChildren : [statement];
     for (const declaration of declarations) {
-      if (!["lexical_declaration", "variable_declaration"].includes(declaration.type)) continue;
-      for (const value of extractValueFunctions(declaration)) values.set(value.node.id, value);
+      if (!["lexical_declaration", "variable_declaration", "expression_statement"].includes(declaration.type)) continue;
+      for (const value of extractValueFunctions(declaration, bindings)) values.set(value.node.id, value);
     }
   }
   return values;

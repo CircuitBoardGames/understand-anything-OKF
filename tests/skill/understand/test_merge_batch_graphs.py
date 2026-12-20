@@ -45,13 +45,13 @@ def record_expected_batch(intermediate: Path, name: str, nodes: list) -> None:
     for node in nodes:
         path = node.get("filePath")
         if path and path not in existing:
-            batch["files"].append({"path": path})
+            batch["files"].append({"path": path, "fileCategory": "code"})
             existing.add(path)
     manifest["totalBatches"] = len(manifest["batches"])
     manifest_path.write_text(json.dumps(manifest))
     (intermediate / "analysis-run.json").write_text(json.dumps({"runId": "fixture-run", "manifestDigest": hashlib.sha256(manifest_path.read_bytes()).hexdigest()}))
     files = [entry for batch in manifest["batches"] for entry in batch["files"]]
-    (intermediate / "scan-result.json").write_text(json.dumps({"files": files, "totalFiles": len(files), "importMap": {}}))
+    (intermediate / "scan-result.json").write_text(json.dumps({"files": files, "totalFiles": len(files), "importMap": {entry["path"]: [] for entry in files}}))
     parts = sorted(
         (path for path in intermediate.glob(f"batch-{index}*.json")
          if re.fullmatch(rf"batch-{index}(?:-part-\d+)?\.json", path.name)),

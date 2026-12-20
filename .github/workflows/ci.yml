@@ -24,6 +24,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.private/validation/browsers
     steps:
       - uses: actions/checkout@v7
 
@@ -38,6 +41,10 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
+
+      - name: Initialize validation directory
+        run: |
+          node -e "const fs = require('node:fs'); const path = require('node:path'); const directory = path.join(process.env.GITHUB_WORKSPACE, '.private', 'validation', 'tmp'); fs.mkdirSync(directory, { recursive: true }); fs.appendFileSync(process.env.GITHUB_ENV, ['TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES'].map(name => name + '=' + directory).join('\n') + '\n');"
 
       - name: Install dependencies
         run: pnpm install
@@ -60,5 +67,13 @@ jobs:
       - name: Test skill
         run: pnpm test
 
+      - name: Install Chromium
+        timeout-minutes: 10
+        run: pnpm --filter @understand-anything/dashboard exec playwright install --with-deps chromium
+
+      - name: Test dashboard navigation in Chromium
+        timeout-minutes: 10
+        run: pnpm --filter @understand-anything/dashboard test:navigation
+
       - name: Test Python skill helpers
-        run: python -m unittest tests.skill.understand.test_merge_batch_graphs tests.skill.understand.test_merge_subdomain_graphs tests.skill.knowledge.test_parse_knowledge_base -v
+        run: python -m unittest tests.skill.understand.test_merge_batch_graphs tests.skill.understand.test_merge_subdomain_graphs tests.skill.understand.test_csharp_namespace_graph tests.skill.knowledge.test_parse_knowledge_base -v

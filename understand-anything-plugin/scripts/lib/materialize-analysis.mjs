@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { basename, resolve, relative, isAbsolute } from 'node:path';
 import { GraphNodeSchema, GraphEdgeSchema } from '../../packages/core/dist/schema.js';
+import { assertStructuralRelationships } from './source-relationships.mjs';
 
 const fileTypes = { code: ['file'], script: ['file'], config: ['config'], docs: ['document'],
   infra: ['service', 'pipeline', 'resource'], data: ['table', 'schema', 'endpoint'], markup: ['file'] };
+const allowedNodeTypes = new Set([...Object.values(fileTypes).flat(), 'function', 'class']);
 
 export function materializeAnalysis(projectRoot, extraction, annotations) {
   if (!extraction.scriptCompleted || !Array.isArray(extraction.results) || !Array.isArray(annotations.nodes) || !Array.isArray(annotations.edges)) {
@@ -66,6 +68,7 @@ export function materializeAnalysis(projectRoot, extraction, annotations) {
       }
     }
     const node = GraphNodeSchema.parse({ ...template, ...annotation });
+    if (!allowedNodeTypes.has(node.type)) throw new Error(`Node type '${node.type}' is reserved for higher-level analysis: ${node.id}`);
     if (!node.summary.trim() || !node.name.trim()) throw new Error(`Node needs a name and semantic summary: ${node.id}`);
     const file = files.get(node.filePath);
     if (!file) throw new Error(`Node is outside successful extraction results: ${node.id}`);
@@ -83,6 +86,7 @@ export function materializeAnalysis(projectRoot, extraction, annotations) {
   }
   for (const path of files.keys()) if (!wholeFiles.has(path)) throw new Error(`Missing whole-file annotation: ${path}`);
   const edges = annotations.edges.map((edge) => GraphEdgeSchema.parse(edge));
+  assertStructuralRelationships(nodes, edges);
   const parents = new Set(edges.filter((edge) => edge.type === 'contains').map((edge) => edge.target));
   for (const node of nodes) {
     if (templates.has(node.id) && ['function', 'class'].includes(node.type) && !parents.has(node.id)) {

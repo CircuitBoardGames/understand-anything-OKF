@@ -170,7 +170,7 @@ The output JSON has shape:
 }
 ```
 
-Read the output JSON and merge the `importMap` field directly into your final scan-result.json (under the same key — `importMap`). The format matches the project-scanner contract: every input file has an entry; non-code files have empty arrays; resolved internal paths only (external packages are dropped).
+Retain the output JSON unchanged for `assemble-scan-result.mjs`. Every input file must have an entry; non-code files have empty arrays; targets must be scanned internal paths. Do not write the inventory-only artifact as `scan-result.json`.
 
 **Capture stderr** when you run the bundled script. Any line starting with `Warning:` should be appended to phase warnings — the SKILL.md orchestrator captures these for the final report. The script also writes a one-line summary `extract-import-map: filesScanned=… filesWithImports=… totalEdges=…` on completion; you can ignore that line or surface it as informational.
 
@@ -187,9 +187,9 @@ After Steps A + B + C have all completed, read:
 
 Do NOT re-walk the file tree, re-count lines, or re-derive categories — trust `scan-project.mjs` entirely. Do NOT re-implement import resolution — trust `extract-import-map.mjs` entirely.
 
-Preserve `contentDigest`, `excludePatterns`, `excludeAnalysisData`, and `failures` from the scanner in `scan-result.json`. The finalizer uses these fields to verify that the analyzed source inventory has not changed. Scanner failures, import initialization failures, resolver-configuration failures and file-read failures stop this phase. Import failures with `stage: file-analyze` and a path in the scanned inventory are recorded verbatim as `importFailures` in `scan-result.json`; retain those files in the inventory and pass their errors to the orchestrator. They require failed-file coverage in the batch completion receipts and remain visible in a published partial graph.
+The assembly script preserves `contentDigest`, `excludePatterns`, `excludeAnalysisData`, and `failures` from the scanner. The finalizer uses these fields to verify that the analyzed source inventory has not changed. Scanner failures, import initialization failures, resolver-configuration failures and file-read failures stop this phase. The script records import failures with `stage: file-analyze` and a scanned path verbatim as `importFailures`; retain those files in the inventory and pass their errors to the orchestrator. They require failed-file coverage in the batch completion receipts and remain visible in a published partial graph.
 
-**IMPORTANT:** The final output must NOT contain the `scriptCompleted` or `stats` fields from either bundled script, nor your transient `rawDescription` / `readmeHead` work-strings. Strip them when assembling the final JSON. The final `importMap` MUST equal the `importMap` field from `extract-import-map.mjs` verbatim (do not edit, re-sort, or filter it). The final `files` array MUST equal Step B's `files` array verbatim (do not re-order, drop, or augment it).
+**IMPORTANT:** Only `assemble-scan-result.mjs` writes the final scan result. It removes transient `scriptCompleted` and `stats`, preserves the inventory and import metadata, and rejects missing or malformed `importMap` entries. Never repair a rejected map by filling missing keys with empty arrays; rerun import extraction for the complete inventory.
 
 Your only synthesis task in this phase is the final `description` field:
 
@@ -198,7 +198,7 @@ Your only synthesis task in this phase is the final `description` field:
 3. If both are empty, use: `"No description available"`
 4. If `totalFiles` > 100, append a note: `" Note: this project has over 100 source files; consider scoping analysis to a subdirectory for faster results."`
 
-Then assemble the final output JSON:
+Write only `name`, `description`, `languages`, and `frameworks` to `$UA_DIR/tmp/ua-scan-narrative.json`. The script assembles this final output shape:
 
 ```json
 {
@@ -211,11 +211,13 @@ Then assemble the final output JSON:
     {"path": "README.md", "language": "markdown", "sizeLines": 45, "fileCategory": "docs"},
     {"path": "Dockerfile", "language": "dockerfile", "sizeLines": 22, "fileCategory": "infra"}
   ],
-  "totalFiles": 42,
+  "totalFiles": 3,
   "filteredByIgnore": 0,
   "estimatedComplexity": "moderate",
   "importMap": {
-    "src/index.ts": ["src/utils.ts"]
+    "src/index.ts": [],
+    "README.md": [],
+    "Dockerfile": []
   }
 }
 ```
@@ -230,6 +232,7 @@ Then assemble the final output JSON:
 - `filteredByIgnore` (integer): directly from Step B
 - `estimatedComplexity` (string): directly from Step B
 - `importMap` (object): directly from Step C's `importMap` field
+- `namespaceImportMap` and `csharpNamespaces` (objects, when present): preserved directly from Step C. Namespace identities are project-qualified, namespace imports remain separate from concrete file dependencies, and the merge script creates the corresponding project/namespace modules. Never expand a namespace into file-import edges or add namespace relationships to file-level batching.
 
 ## Critical Constraints
 
@@ -243,10 +246,21 @@ Then assemble the final output JSON:
 
 ## Writing Results
 
-After producing the final JSON:
+After producing the narrative JSON:
 
 1. Create the output directory: `mkdir -p $UA_DIR/intermediate` (the data directory — `.ua/`, or the legacy `.understand-anything/` when present)
-2. Write the JSON to: `$UA_DIR/intermediate/scan-result.json`. Use the exact output path given in your dispatch prompt if one was provided.
+2. Run the deterministic assembler, using the exact output path given in the dispatch prompt if provided:
+
+```bash
+node "$PLUGIN_ROOT/skills/understand/assemble-scan-result.mjs" \
+  "$UA_DIR/tmp/ua-scan-files.json" \
+  "$UA_DIR/tmp/ua-import-map-output.json" \
+  "$UA_DIR/tmp/ua-scan-narrative.json" \
+  "$UA_DIR/intermediate/scan-result.json"
+```
+
+Require exit status zero before proceeding to batching. The assembler validates one import-map key per scanned path, array values, internal targets, non-code empty arrays, and recorded failures. A failed assembly does not publish a replacement scan result.
+
 3. Respond with ONLY a brief text summary: project name, total file count (with breakdown by category), detected languages, estimated complexity.
 
 Do NOT include the full JSON in your text response.

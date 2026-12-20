@@ -128,14 +128,14 @@ export class PythonExtractor implements LanguageExtractor {
           // Top-level classes are exports in Python
           this.addExport(inner, node, exports);
           break;
+      }
+    }
 
-        case "import_statement":
-          this.extractImport(inner, imports);
-          break;
-
-        case "import_from_statement":
-          this.extractFromImport(inner, imports);
-          break;
+    for (const node of rootNode.descendantsOfType(["import_statement", "import_from_statement"])) {
+      if (node.type === "import_statement") {
+        this.extractImport(node, imports);
+      } else {
+        this.extractFromImport(node, imports);
       }
     }
 

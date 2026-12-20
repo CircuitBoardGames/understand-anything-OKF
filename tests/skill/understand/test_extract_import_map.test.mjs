@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -56,7 +56,381 @@ function runScript(projectRoot, input, extraNodeArgs = [], env = process.env) {
   };
 }
 
+describe('extract-import-map.mjs — bounded C# namespace metadata', () => {
+  let projectRoot;
+  afterEach(() => { if (projectRoot) rmSync(projectRoot, { recursive: true, force: true }); });
+  const inventory = source => Object.keys(source).map(path => ({ path, language: path.endsWith('.cs') ? 'csharp' : 'xml', fileCategory: path.endsWith('.cs') ? 'code' : 'config' }));
+  const namespaceId = (project, namespace) => `module:csharp-namespace:${project}:${namespace}`;
+
+  it('keeps ordinary, global and alias namespace imports separate from concrete types', () => {
+    const source = {
+      'App/App.csproj': '<Project><ItemGroup><ProjectReference Include="../Lib/Lib.csproj"/></ItemGroup></Project>',
+      'Lib/Lib.csproj': '<Project/>',
+      'App/Global.cs': 'global using Example.Services; global using Models = Example.Models;',
+      'App/Consumer.cs': 'using Example.Services; using Alias = Example.Services; using Exact = Example.Services.Request; using static Example.Services.Request; using System; class Consumer { Request value; }',
+      'Lib/Request.cs': 'namespace Example.Services; public class Request {}',
+      'Lib/Unused.cs': 'namespace Example.Services; public class Unused {}',
+      'Lib/Model.cs': 'namespace Example.Models { public class Model {} }',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: inventory(source) });
+    expect(result.status, result.stderr).toBe(0);
+    const services = namespaceId('Lib/Lib.csproj', 'Example.Services');
+    const models = namespaceId('Lib/Lib.csproj', 'Example.Models');
+    expect(result.output.namespaceImportMap['App/Consumer.cs']).toEqual([models, services]);
+    expect(result.output.namespaceImportMap['App/Global.cs']).toEqual([models, services]);
+    expect(result.output.namespaceImportMap['App/App.csproj']).toEqual([]);
+    expect(Object.keys(result.output.namespaceImportMap).sort()).toEqual(Object.keys(source).sort());
+    expect(result.output.csharpNamespaces[services]).toEqual({ name: 'Example.Services', projectPath: 'Lib/Lib.csproj', declaringFiles: ['Lib/Request.cs', 'Lib/Unused.cs'] });
+    expect(result.output.importMap['App/Consumer.cs']).toEqual(['Lib/Request.cs']);
+    expect(result.output.importMap['App/Global.cs']).toEqual([]);
+  });
+
+  it('keeps same-named namespaces project-qualified across reference cycles without arbitrary type edges', () => {
+    const source = {
+      'App/App.csproj': '<Project><ItemGroup><ProjectReference Include="../First/First.csproj"/><ProjectReference Include="../Second/Second.csproj"/></ItemGroup></Project>',
+      'First/First.csproj': '<Project><ItemGroup><ProjectReference Include="../Shared/Shared.csproj"/></ItemGroup></Project>',
+      'Second/Second.csproj': '<Project/>',
+      'Shared/Shared.csproj': '<Project><ItemGroup><ProjectReference Include="../First/First.csproj"/></ItemGroup></Project>',
+      'Outside/Outside.csproj': '<Project/>',
+      'App/Consumer.cs': 'using Shared; class Consumer { Duplicate field; }',
+      'First/Model.cs': 'namespace Shared; public class Duplicate {}',
+      'Second/Model.cs': 'namespace Shared; public class Duplicate {}',
+      'Shared/Other.cs': 'namespace Shared; public class Other {}',
+      'Outside/Model.cs': 'namespace Shared; public class Duplicate {}',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: inventory(source), analysisPaths: ['App/Consumer.cs'] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['App/Consumer.cs']).toEqual([]);
+    expect(result.output.namespaceImportMap['App/Consumer.cs']).toEqual([
+      namespaceId('First/First.csproj', 'Shared'), namespaceId('Second/Second.csproj', 'Shared'), namespaceId('Shared/Shared.csproj', 'Shared'),
+    ]);
+    expect(result.output.csharpNamespaces[namespaceId('Outside/Outside.csproj', 'Shared')]).toBeDefined();
+    expect(Object.keys(result.output.namespaceImportMap).sort()).toEqual(Object.keys(source).sort());
+  });
+
+  it('preserves namespace scope and excludes references not used for compilation', () => {
+    const source = {
+      'App/App.csproj': '<Project><ItemGroup><ProjectReference Include="../Hidden/Hidden.csproj"><ReferenceOutputAssembly>false</ReferenceOutputAssembly></ProjectReference></ItemGroup></Project>',
+      'Hidden/Hidden.csproj': '<Project/>',
+      'App/Namespaces.cs': 'namespace Outer.Target {} namespace Target {}',
+      'App/Consumer.cs': 'namespace Outer { using Target; class Consumer {} } namespace Other { using global::Target; class Another {} }',
+      'App/Global.cs': 'global using Secret;',
+      'Hidden/Secret.cs': 'namespace Secret; class Hidden {}',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: inventory(source) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.namespaceImportMap['App/Consumer.cs']).toEqual([
+      namespaceId('App/App.csproj', 'Outer.Target'), namespaceId('App/App.csproj', 'Target'),
+    ]);
+    expect(result.output.namespaceImportMap['App/Global.cs']).toEqual([]);
+  });
+
+  it('represents implicit projects and multiple projects sharing a directory without selecting one', () => {
+    const source = {
+      'Root.cs': 'using Example; class Root {}',
+      'Namespace.cs': 'namespace Example { namespace Empty {} }',
+      'Shared/First.csproj': '<Project/>',
+      'Shared/Second.csproj': '<Project/>',
+      'Shared/Model.cs': 'namespace Example; class Model {}',
+      'Shared/Consumer.cs': 'using Example; class Consumer {}',
+    };
+    projectRoot = setupTree(source);
+    const result = runScript(projectRoot, { projectRoot, files: inventory(source) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.namespaceImportMap['Root.cs']).toEqual([namespaceId('', 'Example')]);
+    expect(result.output.namespaceImportMap['Shared/Consumer.cs']).toEqual([
+      namespaceId('Shared/First.csproj', 'Example'), namespaceId('Shared/Second.csproj', 'Example'),
+    ]);
+  });
+
+  it('keeps namespace dependencies bounded and returns complete metadata for an empty analysis selection', () => {
+    const source = { 'App.csproj': '<Project/>', 'Consumer.cs': 'using Example.Services; class Consumer {}' };
+    for (let index = 0; index < 40; index++) source[`Services/Service${index}.cs`] = `namespace Example.Services; public class Service${index} {}`;
+    projectRoot = setupTree(source);
+    const input = { projectRoot, files: inventory(source) };
+    const result = runScript(projectRoot, input);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['Consumer.cs']).toEqual([]);
+    expect(result.output.namespaceImportMap['Consumer.cs']).toEqual([namespaceId('App.csproj', 'Example.Services')]);
+    expect(result.output.csharpNamespaces[namespaceId('App.csproj', 'Example.Services')].declaringFiles).toHaveLength(40);
+    const empty = runScript(projectRoot, { ...input, analysisPaths: [] });
+    expect(empty.status, empty.stderr).toBe(0);
+    expect(empty.output.importMap).toEqual({});
+    expect(empty.output.namespaceImportMap).toEqual(result.output.namespaceImportMap);
+    expect(empty.output.csharpNamespaces).toEqual(result.output.csharpNamespaces);
+  });
+});
+
+describe('extract-import-map.mjs — Rails and Zeitwerk', () => {
+  let projectRoot;
+  afterEach(() => { if (projectRoot) rmSync(projectRoot, { recursive: true, force: true }); });
+  const scan = (source, analysisPaths) => {
+    projectRoot = setupTree(source);
+    return runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'ruby', fileCategory: 'code' })), ...(analysisPaths ? { analysisPaths } : {}) });
+  };
+
+  it('resolves lexical constants, concerns, associations, custom load paths and acronyms', () => {
+    const source = {
+      'config/application.rb': `config.autoload_paths << Rails.root.join("extras")`,
+      'config/initializers/inflections.rb': `ActiveSupport::Inflector.inflections(:en) { |inflect| inflect.acronym "API" }`,
+      'app/controllers/application_controller.rb': 'class ApplicationController; end',
+      'app/controllers/admin/partners_controller.rb': `module Admin; class PartnersController < ApplicationController; def show; Partner.find(1); ::Partner.find(2); Report.new; end; end; end`,
+      'app/models/admin/partner.rb': 'module Admin; class Partner; end; end',
+      'app/models/partner.rb': `class Partner; include Trackable; has_many :people; belongs_to :creator, class_name: "User"; belongs_to :subject, polymorphic: true; def sync; APIClient.new; end; end`,
+      'app/models/person.rb': 'class Person; belongs_to :partner; end',
+      'app/models/user.rb': 'class User; end',
+      'app/models/subject.rb': 'class Subject; end',
+      'app/models/concerns/trackable.rb': 'module Trackable; end',
+      'app/services/api_client.rb': 'class APIClient; end',
+      'extras/report.rb': 'class Report; end',
+    };
+    const result = scan(source);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['app/controllers/admin/partners_controller.rb']).toEqual([
+      'app/controllers/application_controller.rb', 'app/models/admin/partner.rb', 'app/models/partner.rb', 'extras/report.rb',
+    ]);
+    expect(result.output.importMap['app/models/partner.rb']).toEqual([
+      'app/models/concerns/trackable.rb', 'app/models/person.rb', 'app/models/user.rb', 'app/services/api_client.rb',
+    ]);
+    expect(result.output.importMap['app/models/person.rb']).toEqual(['app/models/partner.rb']);
+    expect(result.stderr).toContain('Unresolved association subject');
+  });
+
+  it('reports colliding constants and keeps independent Rails applications scoped', () => {
+    const result = scan({
+      'app/controllers/users_controller.rb': 'class UsersController; def show; User.find(1); end; end',
+      'app/models/user.rb': 'class User; end',
+      'app/services/user.rb': 'class User; end',
+      'other/config/application.rb': 'module Other; end',
+      'other/app/controllers/users_controller.rb': 'class UsersController; def show; User.find(1); end; end',
+      'other/app/models/user.rb': 'class User; end',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['app/controllers/users_controller.rb']).toEqual([]);
+    expect(result.output.importMap['other/app/controllers/users_controller.rb']).toEqual(['other/app/models/user.rb']);
+    expect(result.stderr).toContain('ambiguous Ruby constant User');
+  });
+
+  it('uses static Zeitwerk roots without executing project configuration or string contents', () => {
+    const result = scan({
+      'loader.rb': `require 'zeitwerk'; loader = Zeitwerk::Loader.new; loader.push_dir("src", namespace: Acme); raise "MUST NOT EXECUTE"`,
+      'src/widget.rb': 'module Acme; class Widget; end; end',
+      'client.rb': `require_relative 'support'; text = "require_relative 'phantom'"; Acme::Widget.new;`,
+      'support.rb': 'module Support; end',
+      'phantom.rb': 'module Phantom; end',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['src/widget.rb', 'support.rb'] });
+  });
+
+  it('resolves explicit Kernel require calls without accepting arbitrary receivers or dynamic paths', () => {
+    const result = scan({
+      'client.rb': `Kernel.require_relative 'support'; ::Kernel.require 'shared/logger'; loader.require_relative 'phantom'; Kernel.require PATH; Kernel.require "#{path}"; Kernel.require :phantom; text = "Kernel.require_relative 'phantom'"`,
+      'support.rb': 'module Support; end',
+      'lib/shared/logger.rb': 'module Shared; module Logger; end; end',
+      'phantom.rb': 'module Phantom; end',
+      'PATH.rb': 'module Ignored; end',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['lib/shared/logger.rb', 'support.rb'] });
+  });
+
+  it.each([false, true])('keeps Zeitwerk inflections attached to their loader roots (reverse=%s)', reverse => {
+    const source = {
+      'loader.rb': `first = Zeitwerk::Loader.new
+first.push_dir('first', namespace: A)
+first.inflector.inflect('api' => 'API')
+second = Zeitwerk::Loader.new
+second.push_dir('second', namespace: B)
+second.inflector.inflect({ 'api' => 'Api' })`,
+      'first/api.rb': 'module A; class API; end; end',
+      'second/api.rb': 'module B; class Api; end; end',
+      'client.rb': 'A::API.new; B::Api.new',
+    };
+    const result = scan(reverse ? Object.fromEntries(Object.entries(source).reverse()) : source, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['first/api.rb', 'second/api.rb'] });
+  });
+
+  it('isolates loader identities across files and reports dynamic inflectors without guessed edges', () => {
+    const result = scan({
+      'first_loader.rb': `loader = Zeitwerk::Loader.new; loader.push_dir('first', namespace: A); loader.inflector.inflect('api' => 'API')`,
+      'second_loader.rb': `loader = Zeitwerk::Loader.new; loader.push_dir('second', namespace: B); loader.inflector.inflect('api' => 'Api')`,
+      'dynamic_loader.rb': `loader = Zeitwerk::Loader.new; loader.push_dir('dynamic', namespace: C); loader.inflector.inflect(mapping)`,
+      'custom_loader.rb': `loader = Zeitwerk::Loader.new; loader.push_dir('custom', namespace: D); loader.inflector = custom_inflector`,
+      'first/api.rb': 'module A; class API; end; end',
+      'second/api.rb': 'module B; class Api; end; end',
+      'dynamic/api.rb': 'module C; class Api; end; end',
+      'custom/api.rb': 'module D; class Api; end; end',
+      'client.rb': 'A::API.new; B::Api.new; C::Api.new; D::Api.new',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['first/api.rb', 'second/api.rb'] });
+    expect(result.stderr).toContain('Dynamic loader inflections');
+    expect(result.stderr).toContain('Dynamic loader inflector');
+  });
+
+  it('resolves loader aliases and keeps Rails inflections separate from independent Zeitwerk loaders', () => {
+    const result = scan({
+      'loader.rb': `loader = Zeitwerk::Loader.new; loader.push_dir('custom', namespace: Custom); configured = loader; configured.inflector.inflect('api' => 'Api')`,
+      'config/initializers/inflections.rb': `ActiveSupport::Inflector.inflections(:en) { |inflect| inflect.acronym 'API' }; Rails.autoloaders.main.inflector.inflect('rest' => 'REST')`,
+      'config/application.rb': `config.autoload_once_paths << Rails.root.join('once'); Rails.autoloaders.once.inflector.inflect('rpc' => 'RPC')`,
+      'custom/api.rb': 'module Custom; class Api; end; end',
+      'app/services/api.rb': 'class API; end',
+      'app/services/rest.rb': 'class REST; end',
+      'once/rpc.rb': 'class RPC; end',
+      'client.rb': 'Custom::Api.new; API.new; REST.new; RPC.new',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['app/services/api.rb', 'app/services/rest.rb', 'custom/api.rb', 'once/rpc.rb'] });
+  });
+
+  it('reports conflicting loader roots instead of choosing an inventory-dependent owner', () => {
+    const result = scan({
+      'loader.rb': `first = Zeitwerk::Loader.new; second = Zeitwerk::Loader.new; first.push_dir('shared', namespace: A); second.push_dir('shared', namespace: B)`,
+      'shared/widget.rb': 'module B; class Widget; end; end',
+      'client.rb': 'B::Widget.new',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap).toEqual({ 'client.rb': [] });
+    expect(result.stderr).toContain('ambiguous Ruby autoload root shared');
+  });
+
+  it.each(['loader.push_dir(ROOT)', 'config.autoload_paths << Rails.root.join(ROOT)'])('does not index a constant token as an autoload directory: %s', configuration => {
+    const result = scan({
+      'loader.rb': `ROOT = 'actual'; loader = Zeitwerk::Loader.new; ${configuration}`,
+      'ROOT/phantom.rb': 'class Phantom; end',
+      'actual/other.rb': 'class Other; end',
+      'app/models/valid.rb': 'class Valid; end',
+      'client.rb': 'Phantom.new; Other.new; Valid.new',
+    }, ['client.rb']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap).toEqual({ 'client.rb': ['app/models/valid.rb'] });
+    expect(result.stderr).toContain('Dynamic autoload path');
+  });
+
+  it('invalidates a missing constant lookup when a declaration changes', () => {
+    const source = { 'app/models/client.rb': 'class Client; def run; Target.call; end; end', 'app/services/target.rb': 'class Wrong; end' };
+    const initial = scan(source, ['app/models/client.rb']);
+    expect(initial.output.importMap['app/models/client.rb']).toEqual([]);
+    writeFileSync(join(projectRoot, 'app/services/target.rb'), 'class Target; end');
+    const result = runScript(projectRoot, { projectRoot, files: Object.keys(source).map(path => ({ path, language: 'ruby', fileCategory: 'code' })), analysisPaths: ['app/models/client.rb'] });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['app/models/client.rb']).toEqual(['app/services/target.rb']);
+  });
+});
+
 describe('extract-import-map.mjs — TypeScript / JavaScript resolver', () => {
+  it.each(['native', 'forward-slash'])('keeps referenced owner options for %s project-root paths', pathStyle => {
+    const source = {
+      'package.json': JSON.stringify({ type: 'commonjs', workspaces: ['packages/*'] }),
+      'tsconfig.json': JSON.stringify({ files: [], references: [{ path: './configs/browser.json' }, { path: './configs/server.json' }] }),
+      'configs/base.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['../shared/*'] } } }),
+      'configs/browser.json': JSON.stringify({ extends: './base.json', include: ['../web/**/*.ts'], exclude: ['../web/excluded/**'], compilerOptions: { module: 'preserve', moduleResolution: 'bundler', customConditions: ['browser'] } }),
+      'configs/server.json': JSON.stringify({ extends: './base.json', files: ['../server/main.ts'], compilerOptions: { module: 'nodenext' } }),
+      'packages/dual/package.json': JSON.stringify({ name: 'dual', exports: { browser: './browser.ts', import: './esm.ts', require: './cjs.ts' } }),
+      'packages/dual/browser.ts': 'export const value = 1;',
+      'packages/dual/esm.ts': 'export const value = 2;',
+      'packages/dual/cjs.ts': 'export const value = 3;',
+      'shared/helper.ts': 'export const helper = 1;',
+      'web/client main.ts': "import '@/helper'; import 'dual';",
+      'web/excluded/main.ts': "import '@/helper'; import 'dual';",
+      'server/main.ts': "import '@/helper'; import 'dual';",
+    };
+    projectRoot = setupTree(source);
+    const input = {
+      projectRoot: pathStyle === 'native' ? projectRoot : projectRoot.split(sep).join('/'),
+      files: Object.keys(source).map(path => ({ path, language: path.endsWith('.json') ? 'json' : 'typescript', fileCategory: path.endsWith('.json') ? 'config' : 'code' })),
+    };
+    const result = runScript(projectRoot, input);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['web/client main.ts']).toEqual(['packages/dual/browser.ts', 'shared/helper.ts']);
+    expect(result.output.importMap['server/main.ts']).toEqual(['packages/dual/cjs.ts', 'shared/helper.ts']);
+    expect(result.output.importMap['web/excluded/main.ts']).toEqual(['packages/dual/esm.ts']);
+    const repeated = runScript(projectRoot, input);
+    expect(repeated.status, repeated.stderr).toBe(0);
+    expect(repeated.output).toEqual(result.output);
+  });
+
+  it.each([false, true])('retains referenced directory aliases for JavaScript without allowJs (reverse=%s)', reverse => {
+    const source = {
+      'tsconfig.json': JSON.stringify({ files: [], references: [{ path: './web/tsconfig.json' }] }),
+      'web/tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
+      'web/main.js': "import '@/helper';",
+      'web/src/helper.js': 'export const helper = 1;',
+      'outside.js': "import '@/helper';",
+    };
+    projectRoot = setupTree(source);
+    const files = Object.keys(source).map(path => ({ path, language: path.endsWith('.json') ? 'json' : 'javascript', fileCategory: path.endsWith('.json') ? 'config' : 'code' }));
+    const result = runScript(projectRoot, { projectRoot, files: reverse ? files.reverse() : files });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['web/main.js']).toEqual(['web/src/helper.js']);
+    expect(result.output.importMap['outside.js']).toEqual([]);
+  });
+
+  it.each([false, true])('resolves referenced project ownership, cycles and inherited aliases (reverse=%s)', reverse => {
+    const source = {
+      'tsconfig.json': JSON.stringify({ files: [], references: [{ path: './configs/app.json' }, { path: './tools' }] }),
+      'configs/base.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['../src/*'] } } }),
+      'configs/app.json': JSON.stringify({ extends: './base.json', include: ['../src/**/*.ts'], exclude: ['../src/excluded/**'], references: [{ path: '../tsconfig.json' }, { path: './shared.json' }] }),
+      'configs/shared.json': JSON.stringify({ files: ['../shared/index.ts'], compilerOptions: { paths: { '@/*': ['../shared/*'] } } }),
+      'tools/tsconfig.json': JSON.stringify({ include: ['*.ts'], compilerOptions: { baseUrl: '.', paths: { '@/*': ['./*'] } } }),
+      'src/index.ts': "import '@/helper'; import '../shared/index';",
+      'src/helper.ts': 'export const helper = 1;',
+      'src/excluded/index.ts': "import '@/helper'; import '../helper';",
+      'shared/index.ts': "import '@/helper';",
+      'shared/helper.ts': 'export const helper = 2;',
+      'tools/index.ts': "import '@/helper';",
+      'tools/helper.ts': 'export const helper = 3;',
+      'outside.ts': "import '@/helper';",
+    };
+    projectRoot = setupTree(source);
+    const files = Object.keys(source).map(path => ({ path, language: path.endsWith('.json') ? 'json' : 'typescript', fileCategory: path.endsWith('.json') ? 'config' : 'code' }));
+    const result = runScript(projectRoot, { projectRoot, files: reverse ? files.reverse() : files });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.failures).toEqual([]);
+    expect(result.output.importMap['src/index.ts']).toEqual(['shared/index.ts', 'src/helper.ts']);
+    expect(result.output.importMap['src/excluded/index.ts']).toEqual(['src/helper.ts']);
+    expect(result.output.importMap['shared/index.ts']).toEqual(['shared/helper.ts']);
+    expect(result.output.importMap['tools/index.ts']).toEqual(['tools/helper.ts']);
+    expect(result.output.importMap['outside.ts']).toEqual([]);
+  });
+
+  it('retains dependencies from every owning referenced project and invalidates changed ownership', () => {
+    const source = {
+      'tsconfig.json': '{ "files": [], "references": [{ "path": "./browser.json" }, { "path": "./server.json" }] }',
+      'browser.json': JSON.stringify({ files: ['src/index.ts'], compilerOptions: { paths: { platform: ['./browser.ts'] } } }),
+      'server.json': JSON.stringify({ include: ['src/**/*.ts'], compilerOptions: { paths: { platform: ['./server.ts'] } } }),
+      'src/index.ts': "import 'platform';",
+      'browser.ts': 'export const browser = true;',
+      'server.ts': 'export const server = true;',
+    };
+    projectRoot = setupTree(source);
+    const input = { projectRoot, files: Object.keys(source).map(path => ({ path, language: path.endsWith('.json') ? 'json' : 'typescript', fileCategory: path.endsWith('.json') ? 'config' : 'code' })), analysisPaths: ['src/index.ts'] };
+    const result = runScript(projectRoot, input);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.output.importMap['src/index.ts']).toEqual(['browser.ts', 'server.ts']);
+    writeFileSync(join(projectRoot, 'server.json'), JSON.stringify({ files: [], compilerOptions: { paths: { platform: ['./server.ts'] } } }));
+    const updated = runScript(projectRoot, input);
+    expect(updated.status, updated.stderr).toBe(0);
+    expect(updated.output.importMap['src/index.ts']).toEqual(['browser.ts']);
+  });
+
+  it('rejects missing referenced configs without publishing an incomplete import map', () => {
+    projectRoot = setupTree({ 'tsconfig.json': '{"files":[],"references":[{"path":"./missing.json"}]}' });
+    const result = runScript(projectRoot, { projectRoot, files: [{ path: 'tsconfig.json', language: 'json', fileCategory: 'config' }] });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('missing.json');
+    expect(result.output).toBeNull();
+  });
+
   it.each(['export { value } from', 'export * from', 'export * as api from', 'import { value } from'])('decodes escaped module paths in %s', statement => {
     const source = {
       'client.ts': `${statement} './\\u0068\\u{0065}lper.js';`,
@@ -3547,6 +3921,33 @@ describe('extract-import-map.mjs — per-file failure resilience', () => {
     }
   });
 
+  it.each([false, true])('retains successful imports and excludes malformed Ruby declarations from a warm index (selected=%s)', selected => {
+    const source = {
+      'app/models/ghost.rb': 'class Ghost; end',
+      'app/models/account.rb': 'class Account; end',
+      'app/controllers/client.rb': 'class Client; def run; Ghost.new; Account.new; end; end',
+      'main.cjs': "require('./helper.cjs');",
+      'helper.cjs': 'module.exports = 1;',
+    };
+    projectRoot = setupTree(source);
+    const input = { projectRoot, files: Object.keys(source).map(path => ({ path, language: path.endsWith('.rb') ? 'ruby' : 'javascript', fileCategory: 'code' })),
+      ...(selected ? { analysisPaths: ['app/controllers/client.rb', 'main.cjs'] } : {}) };
+    const initial = runScript(projectRoot, input);
+    expect(initial.status, initial.stderr).toBe(0);
+    expect(initial.output.importMap['app/controllers/client.rb']).toEqual(['app/models/account.rb', 'app/models/ghost.rb']);
+    writeFileSync(join(projectRoot, 'app/models/ghost.rb'), 'class Ghost; end\nclass Broken <');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = runScript(projectRoot, input);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output.scriptCompleted).toBe(true);
+      expect(result.output.failures).toEqual([{ path: 'app/models/ghost.rb', stage: 'file-analyze', message: expect.stringContaining('Ruby parse failed') }]);
+      expect(result.output.importMap['app/controllers/client.rb']).toEqual(['app/models/account.rb']);
+      expect(result.output.importMap['main.cjs']).toEqual(['helper.cjs']);
+      if (!selected) expect(result.output.importMap['app/models/ghost.rb']).toEqual([]);
+      expect(result.stderr).toContain('app/models/ghost.rb');
+    }
+  });
+
   it('continues processing when a file is missing from disk', () => {
     // Build a project with one real file and one declared-but-missing file.
     // The missing file is still in the input list (the project-scanner
@@ -3613,6 +4014,39 @@ describe('extract-import-map.mjs — output schema invariants', () => {
       rmSync(projectRoot, { recursive: true, force: true });
       projectRoot = null;
     }
+  });
+
+  it.each([
+    ['main.cjs', "require('./main.cjs'); require('./helper.cjs');"],
+    ['main.mjs', "import './main.mjs'; export * from './main.mjs'; import('./main.mjs'); import './helper.cjs';"],
+  ])('assembles and batches actual %s self-imports without emitting self-targets', (entryPath, source) => {
+    projectRoot = setupTree({ [entryPath]: source, 'helper.cjs': 'module.exports = 1;', 'README.md': '# Self import fixture' });
+    const intermediate = join(projectRoot, '.ua', 'intermediate');
+    mkdirSync(intermediate, { recursive: true });
+    const inventoryPath = join(intermediate, 'inventory.json');
+    const inputPath = join(intermediate, 'import-input.json');
+    const importsPath = join(intermediate, 'imports.json');
+    const narrativePath = join(intermediate, 'narrative.json');
+    const scanPath = join(intermediate, 'scan-result.json');
+    const run = (script, ...args) => {
+      const result = spawnSync(process.execPath, [join(dirname(SCRIPT), script), ...args], { encoding: 'utf8' });
+      expect(result.status, result.stderr).toBe(0);
+    };
+    run('scan-project.mjs', projectRoot, inventoryPath, '--exclude-analysis-data');
+    const inventory = JSON.parse(readFileSync(inventoryPath, 'utf8'));
+    writeFileSync(inputPath, JSON.stringify({ projectRoot, files: inventory.files }));
+    run('extract-import-map.mjs', inputPath, importsPath);
+    const extraction = JSON.parse(readFileSync(importsPath, 'utf8'));
+    expect(extraction.failures).toEqual([]);
+    expect(extraction.importMap).toEqual({ [entryPath]: ['helper.cjs'], 'helper.cjs': [], 'README.md': [] });
+    expect(extraction.stats).toEqual({ filesScanned: 3, filesWithImports: 1, totalEdges: 1 });
+    writeFileSync(narrativePath, JSON.stringify({ name: 'Self import fixture', description: 'JavaScript module with a self-reference and a helper dependency', languages: ['javascript'], frameworks: [] }));
+    run('assemble-scan-result.mjs', inventoryPath, importsPath, narrativePath, scanPath);
+    expect(JSON.parse(readFileSync(scanPath, 'utf8')).importMap).toEqual(extraction.importMap);
+    run('compute-batches.mjs', projectRoot);
+    const batches = JSON.parse(readFileSync(join(intermediate, 'batches.json'), 'utf8'));
+    expect(batches.batches.flatMap(batch => batch.files.map(file => file.path)).sort()).toEqual(inventory.files.map(file => file.path).sort());
+    expect(Object.assign({}, ...batches.batches.map(batch => batch.batchImportData))).toEqual(extraction.importMap);
   });
 
   it('every input file appears in importMap (even with zero imports)', () => {

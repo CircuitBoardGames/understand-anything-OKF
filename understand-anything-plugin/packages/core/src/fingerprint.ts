@@ -39,7 +39,7 @@ export interface FileFingerprint {
   hasStructuralAnalysis: boolean;
 }
 
-export const FINGERPRINT_ANALYSIS_POLICY = "raw-bytes-v2";
+export const FINGERPRINT_ANALYSIS_POLICY = "raw-bytes-v3";
 
 export interface FingerprintStore {
   version: "1.0.0";

@@ -1,0 +1,360 @@
+{
+  "date": "2026-12-20",
+  "workload": "Synthetic immutable containment graphs",
+  "runs": [
+    {
+      "iteration": 1,
+      "scope": "Containment ancestry queries on one immutable graph snapshot; excludes search, React rendering, ELK layout and browser interaction",
+      "baselineCommit": "a8e7295a024648a918c4b6da1e3baed26c7d1a77",
+      "currentCommit": "1d4e044b3b5c1193b6b1c29ca93769e500e9c85a",
+      "sourcePath": "understand-anything-plugin/packages/dashboard/src/utils/containment.ts",
+      "node": "v24.21.0",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "cpu": "Apple M4",
+      "results": [
+        {
+          "fileCount": 10000,
+          "edgeCount": 30000,
+          "queryCount": 256,
+          "parity": true,
+          "coldFirstQueryMs": {
+            "baseline": 0.531750000000045,
+            "currentIncludingIndex": 5.328583999999978
+          },
+          "warmedBatchMs": {
+            "baseline": [
+              163.52416600000015,
+              154.59662500000013,
+              146.46829200000002,
+              151.22516600000017,
+              152.58266700000013,
+              147.84670800000004,
+              152.53008399999976
+            ],
+            "current": [
+              0.15529200000014498,
+              0.08183400000007168,
+              0.1332919999999831,
+              0.06833400000004985,
+              0.14495799999986048,
+              0.06662499999993088,
+              0.13820799999984956
+            ]
+          },
+          "warmedBatchMedianMs": {
+            "baseline": 152.53008399999976,
+            "current": 0.1332919999999831
+          },
+          "warmedTraversalSpeedup": 1144.3303724155921
+        },
+        {
+          "fileCount": 50000,
+          "edgeCount": 150000,
+          "queryCount": 256,
+          "parity": true,
+          "coldFirstQueryMs": {
+            "baseline": 2.290292000000136,
+            "currentIncludingIndex": 57.50758300000007
+          },
+          "warmedBatchMs": {
+            "baseline": [
+              1010.4016670000001,
+              1117.8727080000008,
+              931.8289999999997,
+              1002.4482909999988,
+              916.1230420000011,
+              865.0670829999999,
+              776.163708
+            ],
+            "current": [
+              0.5742919999993319,
+              0.10429199999998673,
+              0.3905830000003334,
+              0.09287500000027649,
+              0.6255000000001019,
+              0.09987499999988358,
+              0.20629200000075798
+            ]
+          },
+          "warmedBatchMedianMs": {
+            "baseline": 931.8289999999997,
+            "current": 0.20629200000075798
+          },
+          "warmedTraversalSpeedup": 4517.038954475093
+        },
+        {
+          "fileCount": 100000,
+          "edgeCount": 300000,
+          "queryCount": 256,
+          "parity": true,
+          "coldFirstQueryMs": {
+            "baseline": 3.327832999999373,
+            "currentIncludingIndex": 37.94724999999926
+          },
+          "warmedBatchMs": {
+            "baseline": [
+              686.0686249999999,
+              697.2185409999984,
+              677.171333000002,
+              692.8836250000022,
+              681.2717499999999,
+              683.1842500000021,
+              710.9811250000021
+            ],
+            "current": [
+              0.460917000000336,
+              0.11537499999758438,
+              0.37691699999777484,
+              0.09291699999812408,
+              0.31599999999889405,
+              0.08787500000107684,
+              0.3595420000019658
+            ]
+          },
+          "warmedBatchMedianMs": {
+            "baseline": 686.0686249999999,
+            "current": 0.31599999999889405
+          },
+          "warmedTraversalSpeedup": 2171.103243678484
+        }
+      ]
+    },
+    {
+      "iteration": 2,
+      "scope": "Containment ancestry queries on one immutable graph snapshot; excludes search, React rendering, ELK layout and browser interaction",
+      "baselineCommit": "a8e7295a024648a918c4b6da1e3baed26c7d1a77",
+      "currentCommit": "1d4e044b3b5c1193b6b1c29ca93769e500e9c85a",
+      "sourcePath": "understand-anything-plugin/packages/dashboard/src/utils/containment.ts",
+      "node": "v24.21.0",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "cpu": "Apple M4",
+      "results": [
+        {
+          "fileCount": 10000,
+          "edgeCount": 30000,
+          "queryCount": 256,
+          "parity": true,
+          "coldFirstQueryMs": {
+            "baseline": 0.5285420000000158,
+            "currentIncludingIndex": 4.24370799999997
+          },
+          "warmedBatchMs": {
+            "baseline": [
+              143.04920800000014,
+              141.34300000000007,
+              143.25987499999997,
+              144.28549999999996,
+              143.0702080000001,
+              141.4778749999998,
+              141.17179199999987
+            ],
+            "current": [
+              0.2921670000000631,
+              0.07699999999999818,
+              0.2698330000000624,
+              0.0777499999999236,
+              0.2606660000001284,
+              0.07529199999999037,
+              0.28920800000014424
+            ]
+          },
+          "warmedBatchMedianMs": {
+            "baseline": 143.04920800000014,
+            "current": 0.2606660000001284
+          },
+          "warmedTraversalSpeedup": 548.7835314154115
+        },
+        {
+          "fileCount": 50000,
+          "edgeCount": 150000,
+          "queryCount": 256,
+          "parity": true,
+          "coldFirstQueryMs": {
+            "baseline": 1.5608330000000024,
+            "currentIncludingIndex": 35.42904200000021
+          },
+          "warmedBatchMs": {
+            "baseline": [
+              870.2962090000001,
+              774.7660830000004,
+              822.0340830000005,
+              926.2262920000003,
+              742.1152079999993,
+              747.8792090000006,
+              774.9490420000002
+            ],
+            "current": [
+              0.4348330000002534,
+              0.08829200000036508,
+              0.32058299999971496,
+              0.08162500000071304,
+              0.2799159999995027,
+              0.11933399999907124,
+              0.41616700000122364
+            ]
+          },
+          "warmedBatchMedianMs": {
+            "baseline": 774.9490420000002,
+            "current": 0.2799159999995027
+          },
+          "warmedTraversalSpeedup": 2768.5057017154327
+        },
+        {
+          "fileCount": 100000,
+          "edgeCount": 300000,
+          "queryCount": 256,
+          "parity": true,
+          "coldFirstQueryMs": {
+            "baseline": 3.6588749999991705,
+            "currentIncludingIndex": 32.976542000000336
+          },
+          "warmedBatchMs": {
+            "baseline": [
+              899.1599999999999,
+              912.809624999998,
+              708.5526659999996,
+              793.6020420000023,
+              744.8397919999989,
+              752.7175830000015,
+              986.1160829999972
+            ],
+            "current": [
+              0.3723339999996824,
+              0.07083300000158488,
+              0.25166600000011385,
+              0.07220800000141026,
+              0.3762090000018361,
+              0.09724999999889405,
+              0.3910829999986163
+            ]
+          },
+          "warmedBatchMedianMs": {
+            "baseline": 793.6020420000023,
+            "current": 0.25166600000011385
+          },
+          "warmedTraversalSpeedup": 3153.3939507110344
+        }
+      ]
+    },
+    {
+      "iteration": 3,
+      "scope": "Containment ancestry queries on one immutable graph snapshot; excludes search, React rendering, ELK layout and browser interaction",
+      "baselineCommit": "a8e7295a024648a918c4b6da1e3baed26c7d1a77",
+      "currentCommit": "1d4e044b3b5c1193b6b1c29ca93769e500e9c85a",
+      "sourcePath": "understand-anything-plugin/packages/dashboard/src/utils/containment.ts",
+      "node": "v24.21.0",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "cpu": "Apple M4",
+      "results": [
+        {
+          "fileCount": 10000,
+          "edgeCount": 30000,
+          "queryCount": 256,
+          "parity": true,
+          "coldFirstQueryMs": {
+            "baseline": 0.46858300000002373,
+            "currentIncludingIndex": 3.911042000000009
+          },
+          "warmedBatchMs": {
+            "baseline": [
+              149.69279200000005,
+              148.97862499999997,
+              153.94616699999983,
+              157.0585000000001,
+              169.5561670000002,
+              157.11941699999988,
+              170.52475000000004
+            ],
+            "current": [
+              0.30625000000009095,
+              0.09174999999981992,
+              0.2798750000001746,
+              0.06987500000013824,
+              0.22187499999995453,
+              0.07041700000013407,
+              0.355583999999908
+            ]
+          },
+          "warmedBatchMedianMs": {
+            "baseline": 157.0585000000001,
+            "current": 0.22187499999995453
+          },
+          "warmedTraversalSpeedup": 707.8692957747934
+        },
+        {
+          "fileCount": 50000,
+          "edgeCount": 150000,
+          "queryCount": 256,
+          "parity": true,
+          "coldFirstQueryMs": {
+            "baseline": 1.608791999999994,
+            "currentIncludingIndex": 38.37220799999977
+          },
+          "warmedBatchMs": {
+            "baseline": [
+              747.4779160000007,
+              880.0248329999995,
+              921.4117500000002,
+              877.2545419999997,
+              845.9677919999995,
+              771.2611249999991,
+              829.1371660000004
+            ],
+            "current": [
+              0.43329199999971024,
+              0.07562500000040018,
+              0.48220800000035524,
+              0.1475829999999405,
+              0.42229199999928824,
+              0.134541999999783,
+              0.38954200000080164
+            ]
+          },
+          "warmedBatchMedianMs": {
+            "baseline": 845.9677919999995,
+            "current": 0.38954200000080164
+          },
+          "warmedTraversalSpeedup": 2171.6985382789494
+        },
+        {
+          "fileCount": 100000,
+          "edgeCount": 300000,
+          "queryCount": 256,
+          "parity": true,
+          "coldFirstQueryMs": {
+            "baseline": 3.604875000000902,
+            "currentIncludingIndex": 31.785208999999668
+          },
+          "warmedBatchMs": {
+            "baseline": [
+              817.6371659999968,
+              839.7359579999975,
+              812.2137089999997,
+              804.9276659999996,
+              803.281583,
+              750.4235829999998,
+              849.6038750000007
+            ],
+            "current": [
+              0.4045830000031856,
+              0.09479199999987031,
+              0.3788749999985157,
+              0.10191599999961909,
+              0.23441599999932805,
+              0.07562500000130967,
+              0.40587500000037835
+            ]
+          },
+          "warmedBatchMedianMs": {
+            "baseline": 812.2137089999997,
+            "current": 0.23441599999932805
+          },
+          "warmedTraversalSpeedup": 3464.8390425667526
+        }
+      ]
+    }
+  ]
+}
