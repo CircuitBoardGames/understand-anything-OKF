@@ -450,6 +450,20 @@ async function main() {
   const codeFiles = files.filter(f => f.fileCategory === 'code');
   const nonCodeFiles = files.filter(f => f.fileCategory !== 'code');
   const importMap = scan.importMap || {};
+  const semanticContextPath = join(uaDir, 'intermediate', 'incremental-semantic-context.json');
+  let semanticCandidates = {};
+  if (changedFiles && existsSync(semanticContextPath)) {
+    const context = JSON.parse(readFileSync(semanticContextPath, 'utf8'));
+    const plan = JSON.parse(readFileSync(join(uaDir, 'intermediate', 'incremental-plan.json'), 'utf8'));
+    if (context.runId !== plan.runId || context.baseCommit !== plan.baseCommit || context.headCommit !== plan.headCommit) {
+      throw new Error('Semantic context does not match the incremental plan; rerun prepare-incremental');
+    }
+    const currentPaths = new Set(files.map(file => file.path));
+    const replacedPaths = new Set([...plan.filesToReanalyze, ...plan.deletedFiles]);
+    semanticCandidates = Object.fromEntries(Object.entries(context.candidatesByPath).map(([source, candidates]) => [source,
+      candidates.filter(node => currentPaths.has(node.filePath) && !replacedPaths.has(node.filePath)),
+    ]));
+  }
 
   process.stderr.write(`Loaded ${files.length} files (${codeFiles.length} code).\n`);
 
@@ -565,8 +579,10 @@ async function main() {
     const analysisPaths = new Set(analysisFiles.map(f => f.path));
     const batchImportData = {};
     const neighborMap = {};
+    const semanticContext = {};
     for (const f of analysisFiles) {
       batchImportData[f.path] = (importMap[f.path] || []).slice();
+      if (semanticCandidates[f.path]?.length) semanticContext[f.path] = semanticCandidates[f.path];
 
       // 1-hop neighbors: imports out + imported-by in, excluding files already
       // emitted for analysis in this payload.
@@ -604,7 +620,8 @@ async function main() {
 
       if (kept.length) neighborMap[f.path] = kept;
     }
-    return { batchIndex: b.batchIndex, files: analysisFiles, batchImportData, neighborMap };
+    return { batchIndex: b.batchIndex, files: analysisFiles, batchImportData, neighborMap,
+      ...(Object.keys(semanticContext).length ? { semanticContext } : {}) };
   };
 
   const batches = mergedBareBatches.map(b => buildBatchPayload(b));

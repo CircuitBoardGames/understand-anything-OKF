@@ -38,6 +38,7 @@ import {
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { AnalysisReportSchema } from '../../packages/core/dist/schema.js';
+import { indexIncrementalGraph } from './incremental-graph-context.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(__dirname, '../..');
@@ -749,30 +750,32 @@ async function main() {
 
   // Always derive this manifest from the immutable pre-update graph, including
   // on repeated prepare calls after an unsuccessful merge/finalization.
-  const baselinePaths = new Map(baselineGraph.nodes.map(node => [node.id, normalizeRelativePath(node.filePath)]));
+  const graphContext = indexIncrementalGraph(baselineGraph, keptNodeIds, currentInventorySet);
   const symbolFiles = filesToReanalyze.map(filePath => {
     const pending = previousAnalysis?.recovery?.find(file => file.filePath === filePath);
     if (pending) return pending;
-    const nodes = baselineGraph.nodes.filter(node => normalizeRelativePath(node.filePath) === filePath);
-    const ids = new Set(nodes.map(node => node.id));
+    const nodes = graphContext.nodesByPath.get(filePath) ?? [];
     return {
       filePath,
       sourceCommit: baseCommit,
-      dependentFiles: sorted(baselineGraph.edges.filter(edge => edge.type !== 'imports' && ids.has(edge.target) && !ids.has(edge.source))
-        .map(edge => baselinePaths.get(edge.source))
-        .filter(path => currentInventorySet.has(path))),
+      dependentFiles: sorted(graphContext.dependentFiles.get(filePath) ?? []),
       nodes,
-      edges: baselineGraph.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)),
+      edges: graphContext.internalEdges.get(filePath) ?? [],
       // No analyzer revisits the files these edges start from, so symbol
       // validation maps their targets onto the new nodes instead. Imports are
       // rebuilt from the refreshed import map.
-      inboundEdges: baselineGraph.edges.filter(
-        edge => keptNodeIds.has(edge.source) && ids.has(edge.target) && edge.type !== 'imports',
-      ),
+      inboundEdges: graphContext.inboundEdges.get(filePath) ?? [],
     };
   });
   atomicWriteJson(join(intermediateDir, 'incremental-symbol-baseline.json'), {
     version: 1, baseCommit, headCommit, files: symbolFiles,
+  });
+  atomicWriteJson(join(intermediateDir, 'incremental-semantic-context.json'), {
+    version: 1, runId: plan.runId, baseCommit, headCommit,
+    candidatesByPath: Object.fromEntries(filesToReanalyze.map(filePath => [filePath,
+      [...(graphContext.semanticTargets.get(filePath)?.values() ?? [])]
+        .sort((left, right) => comparePaths(left.id, right.id)),
+    ])),
   });
   const retryPath = join(intermediateDir, 'incremental-symbol-retry.json');
   const retry = readJson(retryPath);

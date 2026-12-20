@@ -229,6 +229,99 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+describe('incremental outgoing semantic context', () => {
+  it('supplies current target identities without restoring removed documentation and configuration relationships', () => {
+    const fixture = setupRepository({
+      'AGENTS.md': '# Instructions\nRead README.md and old.md.\n',
+      'README.md': '# Project\nUse AGENTS.md.\n',
+      'old.md': '# Obsolete\n',
+      'settings.json': '{"entry":"src/main.ts"}\n',
+      'src/main.ts': 'export const main = 1;\n',
+      'keep.md': '# Keep\n',
+      'extra.md': '# Extra\n',
+      'other.md': '# Other\n',
+      'more.md': '# More\n',
+      'last.md': '# Last\n',
+    });
+    const { root, baseCommit } = fixture;
+    const dataDir = join(root, '.ua');
+    const intermediate = join(dataDir, 'intermediate');
+    const graphPath = join(dataDir, 'knowledge-graph.json');
+    const graph = JSON.parse(readFileSync(graphPath, 'utf8'));
+    for (const node of graph.nodes) {
+      node.type = node.filePath.endsWith('.md') ? 'document' : node.filePath.endsWith('.json') ? 'config' : 'file';
+      node.id = `${node.type}:${node.filePath}`;
+    }
+    graph.layers[0].nodeIds = graph.nodes.map(node => node.id);
+    graph.tour[0].nodeIds = graph.nodes.map(node => node.id);
+    graph.edges = [
+      ['document:AGENTS.md', 'document:README.md'],
+      ['document:AGENTS.md', 'document:old.md'],
+      ['document:README.md', 'document:AGENTS.md'],
+      ['config:settings.json', 'file:src/main.ts'],
+    ].map(([source, target]) => ({ source, target, type: 'related', direction: 'forward', weight: 0.8 }));
+    writeFileSync(graphPath, JSON.stringify(graph));
+    writeProjectFile(root, 'AGENTS.md', '# Instructions\nRead README.md for the current workflow.\n');
+    writeProjectFile(root, 'settings.json', '{"entry":null}\n');
+    unlinkSync(join(root, 'old.md'));
+    commit(root, 'update documentation and remove configuration relationship');
+    const { plan } = prepare(root, baseCommit);
+    expect(plan.filesToAnalyze).toEqual(['AGENTS.md', 'settings.json']);
+    run(process.execPath, [join(skillDir, 'compute-batches.mjs'), root,
+      `--changed-files=${join(intermediate, 'changed-files.json')}`], root);
+    const manifest = JSON.parse(readFileSync(join(intermediate, 'batches.json'), 'utf8'));
+    const context = Object.assign({}, ...manifest.batches.map(batch => batch.semanticContext));
+    expect(context['AGENTS.md']).toEqual([{
+      id: 'document:README.md', name: 'README.md', type: 'document', filePath: 'README.md',
+    }]);
+    expect(context['settings.json']).toEqual([{
+      id: 'file:src/main.ts', name: 'main.ts', type: 'file', filePath: 'src/main.ts',
+    }]);
+    expect(JSON.stringify(context)).not.toContain('old.md');
+    expect(JSON.stringify(context)).not.toContain('summary');
+    const retained = JSON.parse(readFileSync(join(intermediate, 'batch-existing.json'), 'utf8'));
+    expect(retained.edges).toEqual([]);
+    run(process.execPath, [join(skillDir, 'prepare-structure.mjs'), root, '1'], root);
+    for (const batch of manifest.batches) {
+      const annotationsPath = join(intermediate, `semantic-${batch.batchIndex}.json`);
+      const assigned = new Set(batch.files.map(file => file.path));
+      writeFileSync(annotationsPath, JSON.stringify({
+        nodes: graph.nodes.filter(node => assigned.has(node.filePath)).map(node => ({
+          id: node.id, summary: node.filePath === 'AGENTS.md' ? 'Directs contributors to the current README workflow.' : 'No entry point is configured.',
+          tags: [], complexity: 'simple',
+        })),
+        edges: assigned.has('AGENTS.md') ? [{ source: 'document:AGENTS.md', target: context['AGENTS.md'][0].id,
+          type: 'related', direction: 'forward', weight: 0.9 }] : [],
+      }));
+      run(process.execPath, [join(skillDir, 'materialize-batch.mjs'), root,
+        join(intermediate, `structure-${batch.batchIndex}.json`), annotationsPath,
+        join(intermediate, `batch-${batch.batchIndex}.json`)], root);
+    }
+    run(python, [mergeScript, root], root);
+    const assembled = JSON.parse(readFileSync(join(intermediate, 'assembled-graph.json'), 'utf8'));
+    expect(assembled.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: 'document:AGENTS.md', target: 'document:README.md', weight: 0.9 }),
+      expect.objectContaining({ source: 'document:README.md', target: 'document:AGENTS.md', weight: 0.8 }),
+    ]));
+    expect(assembled.edges.some(edge => edge.source === 'config:settings.json')).toBe(false);
+    expect(assembled.nodes.some(node => node.filePath === 'old.md')).toBe(false);
+  });
+
+  it('never offers identities from deleted, ignored, or reanalyzed targets', () => {
+    const fixture = symbolFixture(1, { 'AGENTS.md': '# Instructions\nUse src/a.ts and src/b.ts.\n' });
+    const graph = JSON.parse(fixture.persisted()[0]);
+    graph.edges.push(...[fixture.methodNodes[0].id, 'file:src/b.ts'].map(target => ({
+      source: 'file:AGENTS.md', target, type: 'documents', direction: 'forward', weight: 0.8,
+    })));
+    writeFileSync(join(fixture.dataDir, 'knowledge-graph.json'), JSON.stringify(graph));
+    writeProjectFile(fixture.root, 'AGENTS.md', '# Instructions\nUpdated instructions.\n');
+    writeProjectFile(fixture.root, 'src/a.ts', fixture.source(['replacement']));
+    commit(fixture.root, 'change referenced target');
+    prepare(fixture.root, fixture.baseCommit, ['--exclude', 'src/b.ts']);
+    expect(fixture.read('incremental-semantic-context.json').candidatesByPath['AGENTS.md']).toEqual([]);
+  });
+});
+
 describe('incremental symbol publication gate', () => {
   it.each([
     ['rb', 'class A\n def run; end\nend\nclass B; end\n', 'class A\n def keep; end\nend\nclass B\n attr_reader :run\nend\n'],
