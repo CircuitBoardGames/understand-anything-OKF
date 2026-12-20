@@ -21,26 +21,40 @@ function analyze(sources, prepared = false) {
     writeFileSync(join(root, path), content);
   }
   const files = Object.keys(sources).map(path => ({ path, language: path.endsWith('.cs') ? 'csharp' : 'xml', fileCategory: path.endsWith('.cs') ? 'code' : 'config' }));
-  const input = join(root, 'input.json');
-  const imports = join(root, 'imports.json');
-  const structure = join(root, 'ua-file-extract-results-csharp.json');
+  const intermediate = join(root, '.ua/intermediate');
+  mkdirSync(intermediate, { recursive: true });
+  const input = join(intermediate, 'input.json');
+  const imports = join(intermediate, 'imports.json');
+  const structure = join(intermediate, 'ua-file-extract-results-csharp.json');
   writeFileSync(input, JSON.stringify({ projectRoot: root, files, batchFiles: files.filter(file => file.fileCategory === 'code'), batchImportData: {} }));
   for (const [script, output] of [['extract-import-map.mjs', imports], ['extract-structure.mjs', structure]]) {
     const run = spawnSync(process.execPath, [join(skill, script), input, output], { encoding: 'utf8' });
     expect(run.status, run.stderr).toBe(0);
   }
   if (prepared) {
-    const scan = join(root, 'scan.json');
-    const batches = join(root, '.ua/intermediate/batches.json');
-    mkdirSync(dirname(batches), { recursive: true });
+    const inventory = join(intermediate, 'inventory.json');
+    const scan = join(intermediate, 'scan-result.json');
+    const narrative = join(intermediate, 'narrative.json');
+    const batches = join(intermediate, 'batches.json');
+    writeFileSync(narrative, JSON.stringify({ name: 'C# resolution fixtures', description: 'Project-scoped generic and static call resolution', languages: ['C#'], frameworks: [] }));
+    const scanRun = spawnSync(process.execPath, [join(skill, 'scan-project.mjs'), root, inventory, '--exclude-analysis-data'], { encoding: 'utf8' });
+    expect(scanRun.status, scanRun.stderr).toBe(0);
+    writeFileSync(input, JSON.stringify({ projectRoot: root, files: JSON.parse(readFileSync(inventory, 'utf8')).files }));
     for (const args of [
-      [join(skill, 'scan-project.mjs'), root, scan],
+      [join(skill, 'extract-import-map.mjs'), input, imports],
+      [join(skill, 'assemble-scan-result.mjs'), inventory, imports, narrative, scan],
       [join(skill, 'compute-batches.mjs'), root, `--scan-result=${scan}`, `--output=${batches}`],
       [join(skill, 'prepare-structure.mjs'), root, '1'],
     ]) {
       const run = spawnSync(process.execPath, args, { encoding: 'utf8' });
       expect(run.status, run.stderr).toBe(0);
     }
+    const assembled = JSON.parse(readFileSync(scan, 'utf8'));
+    const extracted = JSON.parse(readFileSync(imports, 'utf8'));
+    expect(assembled.files.map(file => file.path).sort()).toEqual(files.map(file => file.path).sort());
+    expect(assembled.importMap).toEqual(extracted.importMap);
+    expect(assembled.namespaceImportMap).toEqual(extracted.namespaceImportMap);
+    expect(assembled.csharpNamespaces).toEqual(extracted.csharpNamespaces);
   }
   const graph = { nodes: files.map(file => ({ id: `file:${file.path}`, type: 'file', name: file.path, filePath: file.path, tags: [] })), edges: [] };
   const run = spawnSync(python, ['-c', `import importlib.util, json, sys
@@ -49,9 +63,9 @@ spec = importlib.util.spec_from_file_location("merger", sys.argv[1])
 merger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(merger)
 graph = json.load(sys.stdin)
-stats, messages = merger.link_csharp_deterministic_edges(graph, Path(sys.argv[2]), Path(sys.argv[2]))
+stats, messages = merger.link_csharp_deterministic_edges(graph, Path(sys.argv[2]), Path(sys.argv[3]))
 print(json.dumps({"graph": graph, "stats": stats}))
-`, join(skill, 'merge-batch-graphs.py'), root], { input: JSON.stringify(graph), encoding: 'utf8' });
+`, join(skill, 'merge-batch-graphs.py'), intermediate, root], { input: JSON.stringify(graph), encoding: 'utf8' });
   expect(run.status, run.stderr).toBe(0);
   return { ...JSON.parse(run.stdout), imports: JSON.parse(readFileSync(imports, 'utf8')).importMap };
 }
