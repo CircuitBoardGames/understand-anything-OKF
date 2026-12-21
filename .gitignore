@@ -13,6 +13,7 @@ __pycache__/
 .worktrees/
 homepage/public/demo/
 .private/
+.ci/
 .venv/
 venv/
 *.pyc

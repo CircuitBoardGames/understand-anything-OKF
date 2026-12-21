@@ -118,6 +118,8 @@ The dependency installation runs the root `prepare` script to build core once.
 Browser validation uses Playwright's `chrome` channel and the real Google Chrome
 installation supplied by the GitHub Ubuntu and Windows runner images. It records
 the browser version and runs all navigation assertions without a browser download.
+Its temporary directory is `.ci`, keeping Chromium's Unix socket paths
+within the platform limit while keeping generated files inside the workspace.
 Set `PLAYWRIGHT_BROWSER_CHANNEL=chrome` to use an installed Chrome locally; without
 this setting, the navigation script uses Playwright's bundled Chromium.
 
