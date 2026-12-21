@@ -19,14 +19,16 @@ concurrency:
 
 jobs:
   ci:
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        shard: [1, 2, 3, checks]
     runs-on: ${{ matrix.os }}
     env:
       PYTHONDONTWRITEBYTECODE: '1'
-      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.private/validation/browsers
+      NODE_COMPILE_CACHE: ${{ github.workspace }}/.private/validation/compile-cache
     steps:
       - uses: actions/checkout@v7
 
@@ -44,16 +46,14 @@ jobs:
 
       - name: Initialize validation directory
         run: |
-          node -e "const fs = require('node:fs'); const path = require('node:path'); const directory = path.join(process.env.GITHUB_WORKSPACE, '.private', 'validation', 'tmp'); fs.mkdirSync(directory, { recursive: true }); fs.appendFileSync(process.env.GITHUB_ENV, ['TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES'].map(name => name + '=' + directory).join('\n') + '\n');"
+          node -e "const fs = require('node:fs'); const path = require('node:path'); const directory = path.join(process.env.GITHUB_WORKSPACE, '.private', 'validation', 'tmp'); fs.mkdirSync(directory, { recursive: true }); fs.mkdirSync(path.join(process.env.GITHUB_WORKSPACE, '.ci'), { recursive: true }); fs.appendFileSync(process.env.GITHUB_ENV, ['TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES'].map(name => name + '=' + directory).join('\n') + '\n');"
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Lint
+        if: matrix.shard == 'checks'
         run: pnpm lint
-
-      - name: Build core
-        run: pnpm --filter @understand-anything/core build
 
       - name: Build skill
         run: pnpm --filter @understand-anything/skill build
@@ -62,18 +62,34 @@ jobs:
         run: pnpm --filter understand-anything-viewer build
 
       - name: Test core
+        if: matrix.shard == 'checks'
         run: pnpm --filter @understand-anything/core test
 
       - name: Test skill
-        run: pnpm test
-
-      - name: Install Chromium
+        if: matrix.shard != 'checks'
         timeout-minutes: 10
-        run: pnpm --filter @understand-anything/dashboard exec playwright install --with-deps chromium
+        run: pnpm test --shard=${{ matrix.shard }}/3 --reporter=default --reporter=json --outputFile=.private/validation/skill-results.json
 
-      - name: Test dashboard navigation in Chromium
+      - name: Upload test timings
+        if: ${{ !cancelled() && hashFiles('.private/validation/skill-results.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: skill-test-results-${{ matrix.os }}-${{ matrix.shard }}
+          path: .private/validation/skill-results.json
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Test dashboard navigation in Chrome
+        if: matrix.shard == 'checks'
         timeout-minutes: 10
+        env:
+          PLAYWRIGHT_BROWSER_CHANNEL: chrome
+          TMPDIR: ${{ github.workspace }}/.ci
+          TMP: ${{ github.workspace }}/.ci
+          TEMP: ${{ github.workspace }}/.ci
         run: pnpm --filter @understand-anything/dashboard test:navigation
 
       - name: Test Python skill helpers
+        if: matrix.shard == 'checks'
         run: python -m unittest tests.skill.understand.test_merge_batch_graphs tests.skill.understand.test_merge_subdomain_graphs tests.skill.understand.test_csharp_namespace_graph tests.skill.knowledge.test_parse_knowledge_base -v

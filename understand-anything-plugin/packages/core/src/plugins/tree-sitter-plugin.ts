@@ -9,11 +9,15 @@ import type {
 import type { LanguageConfig } from "../languages/types.js";
 import type { LanguageExtractor } from "./extractors/types.js";
 import { collectSymbolEvidence, type SymbolEvidence } from "./symbol-evidence.js";
-import { builtinExtractors } from "./extractors/index.js";
-import { parse as parseSfc } from "@vue/compiler-sfc";
+import { loadExtractors } from "./extractors/load-extractors.js";
 
 // web-tree-sitter uses CJS internally; we need createRequire for .wasm resolution
 const require = createRequire(import.meta.url);
+
+function parseSfc(content: string, options: Parameters<typeof import("@vue/compiler-sfc").parse>[1]) {
+  const compiler = require("@vue/compiler-sfc") as typeof import("@vue/compiler-sfc");
+  return compiler.parse(content, options);
+}
 
 type TreeSitterParser = import("web-tree-sitter").Parser;
 type TreeSitterLanguage = import("web-tree-sitter").Language;
@@ -51,6 +55,7 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
 
   // Language-specific extractors (keyed by language id)
   private extractors = new Map<string, LanguageExtractor>();
+  private useBuiltinExtractors: boolean;
 
   /**
    * Create a TreeSitterPlugin with the given language configs.
@@ -94,12 +99,9 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
     this.languages = langs;
 
     // Register extractors (default: all builtin extractors)
+    this.useBuiltinExtractors = !extractors?.length;
     if (extractors && extractors.length > 0) {
       for (const extractor of extractors) {
-        this.registerExtractor(extractor);
-      }
-    } else {
-      for (const extractor of builtinExtractors) {
         this.registerExtractor(extractor);
       }
     }
@@ -160,6 +162,14 @@ export class TreeSitterPlugin implements AnalyzerPlugin {
    */
   async init(): Promise<void> {
     if (this._initialized) return;
+
+    if (this.useBuiltinExtractors) {
+      for (const extractor of await loadExtractors(this.languages)) {
+        for (const language of extractor.languageIds) {
+          if (!this.extractors.has(language)) this.extractors.set(language, extractor);
+        }
+      }
+    }
 
     const mod = await import("web-tree-sitter");
     const ParserCls = mod.Parser;

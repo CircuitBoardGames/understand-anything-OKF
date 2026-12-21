@@ -79,6 +79,53 @@ pnpm lint
 pnpm build
 ```
 
+#### Integration test execution
+
+The root Vitest configuration runs at most four isolated workers. Incremental
+analysis scenarios are registered by module-specific test entry points from
+`tests/skill/understand/incremental-scenarios.mjs`. Each worker owns its temporary
+repositories and cleanup hooks; every scenario runs once. Keep independently
+scheduled modules separate when adding integration coverage.
+
+`tests/integration-sequencer.mjs` schedules the measured long-running integration
+modules first, including the short files that register shared scenarios. The
+scanner CLI and source-snapshot validation call the same `scanProject` function;
+in-process verification rescans the current filesystem on every call.
+Incremental preparation calls the same `extractImportMap` API as the import CLI.
+Filesystem and publication entry points load only their required core modules.
+Parser revisions retain build and grammar validation without evaluating parser
+implementations until analysis is requested. Code analysis loads extractors only
+for requested languages; Vue compilation loads only when parsing a Vue file.
+
+Publication, checkpoint, and Ruby incremental tests use
+`tests/helpers/process.mjs` to bound each synchronous child process to 30 seconds.
+A reusable worker supervises subprocesses while the test waits synchronously.
+On timeout it terminates the process group on POSIX or runs `taskkill /T /F` on
+Windows, and waits for process closure before returning an error and allowing
+fixture cleanup. Both synchronous wrappers use this path, including when a test
+expects the command to reject its input. These tests retain real Git repositories, parsers,
+subprocesses, durable writes, and publication assertions.
+
+CI partitions root tests into three disjoint Vitest shards on each platform. Lint,
+core tests, browser validation, and Python tests run in a separate concurrent
+`checks` job on each platform. Each root
+test step has 10 minutes and each job has 20 minutes. CI saves the JSON test
+results as `skill-test-results-<platform>-<shard>` artifacts for seven days.
+Each job uses Node's
+[module compile cache](https://nodejs.org/download/release/v22.23.3/docs/api/module.html#module-compile-cache)
+under `.private/validation/compile-cache` within that job. This cache stores
+compiled JavaScript, not test results or analysis outputs. To use the same cache
+locally, set `NODE_COMPILE_CACHE` to an absolute directory under `.private` before
+running `pnpm test`. Set `NODE_DISABLE_COMPILE_CACHE=1` for coverage collection.
+The dependency installation runs the root `prepare` script to build core once.
+Browser validation uses Playwright's `chrome` channel and the real Google Chrome
+installation supplied by the GitHub Ubuntu and Windows runner images. It records
+the browser version and runs all navigation assertions without a browser download.
+Its temporary directory is `.ci`, keeping Chromium's Unix socket paths
+within the platform limit while keeping generated files inside the workspace.
+Set `PLAYWRIGHT_BROWSER_CHANNEL=chrome` to use an installed Chrome locally; without
+this setting, the navigation script uses Playwright's bundled Chromium.
+
 ### 4. Commit Your Changes
 
 Write clear, descriptive commit messages:
