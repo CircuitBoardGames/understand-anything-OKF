@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { spawnSyncWithTimeout as spawnSync } from '../../helpers/process.mjs';
+import { findPython, spawnSyncWithTimeout as spawnSync } from '../../helpers/process.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stageAnalysisPublication } from '../../../understand-anything-plugin/packages/core/dist/index.js';
 
@@ -30,13 +30,7 @@ const finalizeScript = join(skillDir, 'finalize-incremental.mjs');
 const mergeScript = join(skillDir, 'merge-batch-graphs.py');
 const retryScript = join(skillDir, 'prepare-symbol-retry.mjs');
 
-const python = (() => {
-  for (const command of ['python3', 'python']) {
-    const probe = spawnSync(command, ['--version'], { encoding: 'utf-8' });
-    if (probe.status === 0) return command;
-  }
-  throw new Error('Python 3 is required for incremental merge tests');
-})();
+const python = findPython();
 
 const roots = [];
 

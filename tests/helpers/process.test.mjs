@@ -15,6 +15,16 @@ describe('bounded integration subprocesses', () => {
     expect(result.stderr).toBe('invalid input');
   });
 
+  it('throws on a missing executable instead of accepting a null exit status', () => {
+    expect(() => spawnSyncWithTimeout('ua-nonexistent-integration-executable', [], { encoding: 'utf8' }))
+      .toThrow(/ENOENT/);
+  });
+
+  it('throws on output capture failures', () => {
+    expect(() => spawnSyncWithTimeout(process.execPath, ['-e', 'process.stdout.write("x".repeat(65536))'], { maxBuffer: 1024 }))
+      .toThrow(/ENOBUFS/);
+  });
+
   it('throws when a child times out instead of returning a failing application status', () => {
     expect(() => spawnSyncWithTimeout(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { timeout: 100 }))
       .toThrow('timed out after 100ms');

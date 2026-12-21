@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
-import { spawnSyncWithTimeout as spawnSync } from '../../helpers/process.mjs';
+import { findPython, spawnSyncWithTimeout as spawnSync } from '../../helpers/process.mjs';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,11 +30,7 @@ function saveRun(inter, runId = 'analysis-run') {
 }
 const node = path => ({ id: `file:${path}`, type: 'file', name: path, filePath: path, summary: `Module ${path}`, tags: [], complexity: 'simple' });
 const run = (script, ...args) => spawnSync(process.execPath, [join(skill, script), ...args], { encoding: 'utf8' });
-const python = ['python3', 'python', 'py'].find(command => {
-  const probe = spawnSync(command, ['--version'], { encoding: 'utf8' });
-  return probe.status === 0 && /^Python 3\./.test(probe.stdout || probe.stderr);
-});
-if (!python) throw new Error('Python 3 is required for full analysis merge tests');
+const python = findPython();
 const merge = root => {
   const result = spawnSync(python, [join(skill, 'merge-batch-graphs.py'), root], { encoding: 'utf8' });
   if (result.error) throw result.error;
