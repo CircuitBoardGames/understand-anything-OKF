@@ -16,13 +16,14 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { findPython, spawnSyncWithTimeout as spawnSync } from '../../helpers/process.mjs';
+import { createProjectFixture } from '../../helpers/project-fixture.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stageAnalysisPublication } from '../../../understand-anything-plugin/packages/core/dist/index.js';
+import { scanProject } from '../../../understand-anything-plugin/skills/understand/scan-project.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '../../..');
 const skillDir = join(repoRoot, 'understand-anything-plugin', 'skills', 'understand');
-const scanScript = join(skillDir, 'scan-project.mjs');
 const importScript = join(skillDir, 'extract-import-map.mjs');
 const fingerprintScript = join(skillDir, 'build-fingerprints.mjs');
 const prepareScript = join(skillDir, 'prepare-incremental.mjs');
@@ -61,9 +62,7 @@ function commit(root, message, { forcePaths = [] } = {}) {
   return git(root, ['rev-parse', 'HEAD']);
 }
 
-function setupRepository(files) {
-  const root = mkdtempSync(join(tmpdir(), 'ua-incremental-test-'));
-  roots.push(root);
+const setupRepository = createProjectFixture('ua-incremental-test-', (root, files) => {
   git(root, ['init', '-b', 'main']);
   git(root, ['config', 'user.email', 'test@example.com']);
   git(root, ['config', 'user.name', 'Test User']);
@@ -74,15 +73,15 @@ function setupRepository(files) {
   for (const [path, content] of Object.entries(files)) writeProjectFile(root, path, content);
   const baseCommit = commit(root, 'baseline');
   buildBaseline(root, baseCommit);
-  return { root, baseCommit };
-}
+  return { baseCommit };
+});
 
 function buildBaseline(root, baseCommit) {
   const intermediate = join(root, '.ua', 'intermediate');
   mkdirSync(intermediate, { recursive: true });
   const rawScanPath = join(intermediate, 'baseline-scan.json');
-  run(process.execPath, [scanScript, root, rawScanPath, '--exclude-analysis-data'], root);
-  const rawScan = JSON.parse(readFileSync(rawScanPath, 'utf-8'));
+  const rawScan = scanProject(root, { excludeAnalysisData: true });
+  writeFileSync(rawScanPath, JSON.stringify(rawScan));
 
   const importInput = join(intermediate, 'baseline-import-input.json');
   const importOutput = join(intermediate, 'baseline-import-output.json');

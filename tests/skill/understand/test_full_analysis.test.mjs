@@ -1,13 +1,12 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
 import { findPython, spawnSyncWithTimeout as spawnSync } from '../../helpers/process.mjs';
+import { createProjectFixture } from '../../helpers/project-fixture.mjs';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const skill = resolve('understand-anything-plugin/skills/understand');
-const roots = [];
 const save = (path, value) => writeFileSync(path, JSON.stringify(value));
 const read = path => JSON.parse(readFileSync(path, 'utf8'));
 function git(root, ...args) {
@@ -38,9 +37,7 @@ const merge = root => {
   return result;
 };
 
-function fixture({ aSource = 'export const a = 1;\n' } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'ua-full-contract-'));
-  roots.push(root);
+const buildFixture = createProjectFixture('ua-full-contract-', (root, aSource) => {
   const ua = join(root, '.ua');
   const inter = join(ua, 'intermediate');
   mkdirSync(inter, { recursive: true });
@@ -75,12 +72,14 @@ function fixture({ aSource = 'export const a = 1;\n' } = {}) {
   }
   save(join(inter, 'assembled-graph.json'), graph);
   for (const name of ['knowledge-graph.json', 'fingerprints.json', 'meta.json']) save(join(ua, name), { previous: name });
-  return { root, ua, inter, graph, manifest, scan };
-}
-
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  return { graph, manifest, scan };
 });
+
+function fixture({ aSource = 'export const a = 1;\n' } = {}) {
+  const prepared = buildFixture(aSource);
+  const ua = join(prepared.root, '.ua');
+  return { ...prepared, ua, inter: join(ua, 'intermediate') };
+}
 
 function expectUnpublished(fixture) {
   const result = run('finalize-full.mjs', fixture.root);

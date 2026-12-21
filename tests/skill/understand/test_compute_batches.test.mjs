@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -353,14 +353,14 @@ describe('compute-batches.mjs — non-code grouping', () => {
   let root;
   let batches;
 
-  beforeEach(() => {
+  beforeAll(() => {
     root = setupProject('scan-result-non-code.json');
     const result = runScript(root);
     expect(result.status).toBe(0);
     batches = readBatches(root);
   });
 
-  afterEach(() => {
+  afterAll(() => {
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
@@ -469,7 +469,7 @@ describe('compute-batches.mjs — neighborMap + batchImportData', () => {
   let batchOf;  // path → batchIndex
   let projectRoot;
 
-  beforeEach(() => {
+  beforeAll(() => {
     projectRoot = setupProject('scan-result-3-cliques.json');
     const result = runScript(projectRoot);
     expect(result.status).toBe(0);
@@ -480,7 +480,7 @@ describe('compute-batches.mjs — neighborMap + batchImportData', () => {
     }
   });
 
-  afterEach(() => {
+  afterAll(() => {
     if (projectRoot) rmSync(projectRoot, { recursive: true, force: true });
   });
 
