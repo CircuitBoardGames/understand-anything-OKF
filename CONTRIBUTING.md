@@ -99,8 +99,11 @@ for requested languages; Vue compilation loads only when parsing a Vue file.
 
 Publication, checkpoint, and Ruby incremental tests use
 `tests/helpers/process.mjs` to bound each synchronous child process to 30 seconds.
-A timeout raises an error immediately, including when a test expects the command
-to reject its input. These tests retain real Git repositories, parsers,
+A reusable worker supervises subprocesses while the test waits synchronously.
+On timeout it terminates the process group on POSIX or runs `taskkill /T /F` on
+Windows, and waits for process closure before returning an error and allowing
+fixture cleanup. Both synchronous wrappers use this path, including when a test
+expects the command to reject its input. These tests retain real Git repositories, parsers,
 subprocesses, durable writes, and publication assertions.
 
 CI partitions root tests into three disjoint Vitest shards on each platform. Lint,
