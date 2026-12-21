@@ -86,6 +86,15 @@ analysis scenarios are registered by module-specific test entry points from
 `tests/skill/understand/incremental-scenarios.mjs`. Each worker owns its temporary
 repositories and cleanup hooks; every scenario runs once. Keep independently
 scheduled modules separate when adding integration coverage.
+Import-resolution scenarios use the same arrangement in
+`tests/skill/understand/import-map-scenarios.mjs`, with separate entry points for
+TypeScript, workspaces, language resolution, C#/Ruby contexts, and CLI contracts.
+
+`tests/helpers/project-fixture.mjs` builds each distinct source baseline once per
+test module and copies it into a separate directory for each scenario. Copies
+have independent files, Git indexes, and metadata. Only preparation before the
+operation under test is reusable; checkpoints, input identities, mutations,
+publication, and failure recovery execute in each scenario's own project.
 
 `tests/integration-sequencer.mjs` schedules the measured long-running integration
 modules first, including the short files that register shared scenarios. The
@@ -96,6 +105,9 @@ Filesystem and publication entry points load only their required core modules.
 Parser revisions retain build and grammar validation without evaluating parser
 implementations until analysis is requested. Code analysis loads extractors only
 for requested languages; Vue compilation loads only when parsing a Vue file.
+Fingerprint creation uses `scripts/lib/fingerprint-runtime.mjs` to initialize
+only the languages present in the requested paths. Non-code files retain their
+content-only fingerprints without initializing a structural parser.
 
 Publication, checkpoint, and Ruby incremental tests use
 `tests/helpers/process.mjs` to bound each synchronous child process to 30 seconds.
@@ -106,9 +118,10 @@ fixture cleanup. Both synchronous wrappers use this path, including when a test
 expects the command to reject its input. These tests retain real Git repositories, parsers,
 subprocesses, durable writes, and publication assertions.
 
-CI partitions root tests into three disjoint Vitest shards on each platform. Lint,
-core tests, browser validation, and Python tests run in a separate concurrent
-`checks` job on each platform. Each root
+CI partitions root tests into three disjoint Vitest shards on each platform.
+Viewer tests run in the concurrent `checks` job alongside lint, core tests,
+browser validation, and Python tests. Only this job builds the viewer; the
+three skill shards do not need its frontend bundle. Each root
 test step has 10 minutes and each job has 20 minutes. CI saves the JSON test
 results as `skill-test-results-<platform>-<shard>` artifacts for seven days.
 Each job uses Node's
@@ -117,6 +130,13 @@ under `.private/validation/compile-cache` within that job. This cache stores
 compiled JavaScript, not test results or analysis outputs. To use the same cache
 locally, set `NODE_COMPILE_CACHE` to an absolute directory under `.private` before
 running `pnpm test`. Set `NODE_DISABLE_COMPILE_CACHE=1` for coverage collection.
+
+Keep assertions about observable product behavior, file formats, platform
+compatibility, and failure recovery. Dependency-import smoke checks and tests
+that pin prose wording do not verify those behaviors. Measure changes with the
+same Node version, worker count, and compile-cache state, recording Vitest JSON
+reports and Actions job timings separately. A local test speedup does not
+establish an end-to-end CI speedup.
 The dependency installation runs the root `prepare` script to build core once.
 Browser validation uses Playwright's `chrome` channel and the real Google Chrome
 installation supplied by the GitHub Ubuntu and Windows runner images. It records
