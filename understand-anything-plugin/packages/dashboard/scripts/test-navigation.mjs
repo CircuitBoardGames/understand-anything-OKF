@@ -16,8 +16,10 @@ try {
   await server.listen();
   browser = await chromium.launch({
     headless: true,
+    channel: process.env.PLAYWRIGHT_BROWSER_CHANNEL,
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   });
+  console.log(`Browser: ${process.env.PLAYWRIGHT_BROWSER_CHANNEL ?? 'chromium'} ${browser.version()}`);
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const errors = [];
   const failure = Promise.withResolvers();
