@@ -42,8 +42,7 @@ import { assertAnalysisInputs, captureAnalysisIdentity, readAnalysisConfiguratio
 import { assertScanResult } from './scan-result-contract.mjs';
 import { scanProject } from './scan-project.mjs';
 
-import { PluginRegistry } from '../../packages/core/dist/plugins/registry.js';
-import { builtinLanguageConfigs } from '../../packages/core/dist/languages/configs/index.js';
+import { createFingerprintRegistry } from '../../scripts/lib/fingerprint-runtime.mjs';
 import { buildFingerprintStore, FINGERPRINT_ANALYSIS_POLICY, compareFingerprints } from '../../packages/core/dist/fingerprint.js';
 import { classifyUpdate } from '../../packages/core/dist/change-classifier.js';
 import { createIgnoreFilter } from '../../packages/core/dist/ignore-filter.js';
@@ -290,15 +289,7 @@ async function buildCurrentFingerprints(projectRoot, paths, headCommit) {
   }
 
   try {
-    const { TreeSitterPlugin } = await import('../../packages/core/dist/plugins/tree-sitter-plugin.js');
-    const { registerAllParsers } = await import('../../packages/core/dist/plugins/parsers/index.js');
-    const tsConfigs = builtinLanguageConfigs.filter(config => config.treeSitter);
-    const treeSitter = new TreeSitterPlugin(tsConfigs);
-    await treeSitter.init();
-    const registry = new PluginRegistry();
-    registry.register(treeSitter);
-    await registerAllParsers(registry);
-    const structuralFingerprintLanguages = new Set(tsConfigs.map(config => config.id));
+    const { registry, structuralFingerprintLanguages } = await createFingerprintRegistry(paths);
     return buildFingerprintStore(projectRoot, paths, registry, headCommit, {
       structuralFingerprintLanguages,
     });

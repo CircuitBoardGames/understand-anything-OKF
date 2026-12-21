@@ -59,6 +59,7 @@ jobs:
         run: pnpm --filter @understand-anything/skill build
 
       - name: Build viewer
+        if: matrix.shard == 'checks'
         run: pnpm --filter understand-anything-viewer build
 
       - name: Test core
@@ -68,7 +69,11 @@ jobs:
       - name: Test skill
         if: matrix.shard != 'checks'
         timeout-minutes: 10
-        run: pnpm test --shard=${{ matrix.shard }}/3 --reporter=default --reporter=json --outputFile=.private/validation/skill-results.json
+        run: pnpm test --exclude 'tests/skill/viewer/**' --shard=${{ matrix.shard }}/3 --reporter=default --reporter=json --outputFile=.private/validation/skill-results.json
+
+      - name: Test viewer
+        if: matrix.shard == 'checks'
+        run: pnpm test tests/skill/viewer
 
       - name: Upload test timings
         if: ${{ !cancelled() && hashFiles('.private/validation/skill-results.json') != '' }}

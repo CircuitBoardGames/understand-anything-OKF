@@ -14,6 +14,10 @@ const integrationOrder = [
   'test_finalize_incremental.test.mjs',
   'test_large_repo_benchmark.test.mjs',
   'test_incremental_overload_publication.test.mjs',
+  'test_import_workspace.test.mjs',
+  'test_import_languages.test.mjs',
+  'test_import_csharp_ruby.test.mjs',
+  'test_import_contracts.test.mjs',
 ];
 const priorities = new Map(integrationOrder.map((filename, index) => [filename, index]));
 

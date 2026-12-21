@@ -1,8 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildFingerprintStore } from '../../packages/core/dist/fingerprint.js';
-import { builtinLanguageConfigs } from '../../packages/core/dist/languages/configs/index.js';
-import { PluginRegistry } from '../../packages/core/dist/plugins/registry.js';
+import { createFingerprintRegistry } from '../../scripts/lib/fingerprint-runtime.mjs';
 import { commitAnalysisPublication, recoverAnalysisPublication, stageAnalysisPublication } from '../../packages/core/dist/persistence/publication.js';
 import { resolveUaDir } from '../../packages/core/dist/persistence/data-directory.js';
 import { validateGraph } from '../../packages/core/dist/schema.js';
@@ -31,16 +30,9 @@ const graph = validation.data;
 const commit = graph.project.gitCommitHash;
 verifySourceSnapshot(root, scan, commit);
 
-const configs = builtinLanguageConfigs.filter(config => config.treeSitter);
-const { TreeSitterPlugin } = await import('../../packages/core/dist/plugins/tree-sitter-plugin.js');
-const { registerAllParsers } = await import('../../packages/core/dist/plugins/parsers/index.js');
-const parser = new TreeSitterPlugin(configs);
-await parser.init();
-const registry = new PluginRegistry();
-registry.register(parser);
-await registerAllParsers(registry);
+const { registry, structuralFingerprintLanguages } = await createFingerprintRegistry(files);
 const fingerprints = buildFingerprintStore(root, files, registry, commit, {
-  structuralFingerprintLanguages: new Set(configs.map(config => config.id)),
+  structuralFingerprintLanguages,
 });
 if (Object.keys(fingerprints.files).length !== files.length) throw new Error('Fingerprint inventory is incomplete');
 verifySourceSnapshot(root, scan, commit);
