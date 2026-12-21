@@ -6,7 +6,17 @@ import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { execFileSyncWithTimeout, spawnSyncWithTimeout } from './process.mjs';
-import { terminateProcessTree } from './process-tree.mjs';
+import { resolveTaskkillPath, terminateProcessTree } from './process-tree.mjs';
+
+describe('Windows process-tree command resolution', () => {
+  it.each(['SystemRoot', 'SYSTEMROOT', 'systemroot', 'sYsTeMrOoT'])('resolves the system executable from %s', name => {
+    expect(resolveTaskkillPath({ [name]: 'C:\\Windows' })).toBe('C:\\Windows\\System32\\taskkill.exe');
+  });
+
+  it.each([{}, { SYSTEMROOT: undefined }, { SYSTEMROOT: '' }, { SYSTEMROOT: ' ' }])('rejects a missing system directory: %j', environment => {
+    expect(() => resolveTaskkillPath(environment)).toThrow('Windows SystemRoot environment variable is required');
+  });
+});
 
 describe('bounded integration subprocesses', () => {
   it('returns real output and the exit status of a successful child', () => {
