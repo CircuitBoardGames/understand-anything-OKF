@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -11,7 +11,7 @@ import { resolveUaDir } from '../../packages/core/dist/persistence/data-director
 import { analyzeFileWithOutcomes, isValidStructuralAnalysis, isValidCallGraph } from '../../skills/understand/extract-structure-result.mjs';
 
 const coreRoot = fileURLToPath(new URL('../../packages/core/', import.meta.url));
-verifyCoreBuild(coreRoot);
+const coreBuild = verifyCoreBuild(coreRoot);
 const { BLOCK_GRAMMARS } = await import('../../packages/core/dist/plugins/parsers/block-grammars.js');
 const require = createRequire(join(coreRoot, 'package.json'));
 const languages = LanguageRegistry.createDefault();
@@ -27,17 +27,7 @@ function version() {
   if (analyzerVersion) return analyzerVersion;
   const hash = createHash('sha256');
   hash.update(process.versions.v8);
-  const visit = (directory) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.name === '__tests__') continue;
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) visit(path);
-      else if (entry.name.endsWith('.js') && !entry.name.endsWith('.test.js')) hash.update(entry.name).update(readFileSync(path));
-    }
-  };
-  visit(join(coreRoot, 'dist', 'plugins'));
-  visit(join(coreRoot, 'dist', 'languages'));
-  hash.update(readFileSync(join(coreRoot, 'dist', 'jsonc.js')));
+  hash.update(coreBuild.output);
   hash.update(readFileSync(new URL(import.meta.url)));
   hash.update(readFileSync(new URL('../../skills/understand/extract-structure-result.mjs', import.meta.url)));
   const dependencies = JSON.parse(readFileSync(join(coreRoot, 'package.json'), 'utf8')).dependencies;
