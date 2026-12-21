@@ -45,5 +45,20 @@ export default defineConfig({
     },
   },
 
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      // The demo is reachable as /demo/, /demo/index.html and with query strings;
+      // point search engines at one URL.
+      name: "demo-canonical",
+      transformIndexHtml: () => [
+        {
+          tag: "link",
+          attrs: { rel: "canonical", href: "https://understand-anything.com/demo/" },
+          injectTo: "head",
+        },
+      ],
+    },
+  ],
 });
