@@ -4,28 +4,14 @@ import type { KnowledgeGraph, AnalysisMeta, ProjectConfig } from "../types.js";
 import type { FingerprintStore } from "../fingerprint.js";
 import { validateGraph, type GraphIssue } from "../schema.js";
 import { assertPublicationComplete } from "./publication.js";
+import { resolveUaDir } from "./data-directory.js";
+export { resolveUaDir, resolveUaDirName } from "./data-directory.js";
 export * from "./publication.js";
 
-const UA_DIR = ".ua";
-const LEGACY_UA_DIR = ".understand-anything";
 const GRAPH_FILE = "knowledge-graph.json";
 const META_FILE = "meta.json";
 const FINGERPRINT_FILE = "fingerprints.json";
 const CONFIG_FILE = "config.json";
-
-/**
- * Resolve the data directory NAME for a project. Projects analyzed before
- * the `.ua` rename keep their existing `.understand-anything/` for both
- * reads and writes (no migration needed); fresh projects get `.ua/`.
- */
-export function resolveUaDirName(projectRoot: string): string {
-  return existsSync(join(projectRoot, LEGACY_UA_DIR)) ? LEGACY_UA_DIR : UA_DIR;
-}
-
-/** Absolute path of the project's data directory (see resolveUaDirName). */
-export function resolveUaDir(projectRoot: string): string {
-  return join(projectRoot, resolveUaDirName(projectRoot));
-}
 
 function ensureDir(projectRoot: string): string {
   const dir = resolveUaDir(projectRoot);

@@ -60,7 +60,7 @@
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { dirname, resolve, join, basename, extname, relative, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import {
   existsSync,
   lstatSync,
@@ -77,22 +77,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(__dirname, '../..');
 const require = createRequire(resolve(pluginRoot, 'package.json'));
 
-// ---------------------------------------------------------------------------
-// Resolve @understand-anything/core
-//
-// Two-step resolution: try the workspace-linked package first, fall back to
-// the installed plugin cache layout. pathToFileURL() is required on Windows
-// because dynamic import() of raw "C:\..." paths throws
-// ERR_UNSUPPORTED_ESM_URL_SCHEME (Node parses "C:" as a URL scheme).
-// ---------------------------------------------------------------------------
-let core;
-try {
-  core = await import(pathToFileURL(require.resolve('@understand-anything/core')).href);
-} catch {
-  core = await import(pathToFileURL(resolve(pluginRoot, 'packages/core/dist/index.js')).href);
-}
-
-const { createIgnoreFilter, resolveUaDir } = core;
+import { createIgnoreFilter } from '../../packages/core/dist/ignore-filter.js';
+import { resolveUaDir } from '../../packages/core/dist/persistence/data-directory.js';
 
 // ---------------------------------------------------------------------------
 // Language detection

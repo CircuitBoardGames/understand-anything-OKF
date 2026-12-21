@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serialize } from 'node:v8';
-import { resolveUaDir } from '../../packages/core/dist/index.js';
+import { resolveUaDir } from '../../packages/core/dist/persistence/data-directory.js';
 
 function digest(value) {
   return createHash('sha256').update(serialize(value)).digest('hex');

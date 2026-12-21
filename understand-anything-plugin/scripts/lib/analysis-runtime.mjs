@@ -4,11 +4,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { serialize, deserialize } from 'node:v8';
-import { loadCore } from '../check-core-build.mjs';
+import { verifyCoreBuild } from './core-build.mjs';
+import { LanguageRegistry } from '../../packages/core/dist/languages/language-registry.js';
+import { PluginRegistry } from '../../packages/core/dist/plugins/registry.js';
+import { resolveUaDir } from '../../packages/core/dist/persistence/data-directory.js';
 import { analyzeFileWithOutcomes, isValidStructuralAnalysis, isValidCallGraph } from '../../skills/understand/extract-structure-result.mjs';
 
 const coreRoot = fileURLToPath(new URL('../../packages/core/', import.meta.url));
-const { LanguageRegistry, PluginRegistry, TreeSitterPlugin, registerAllParsers, resolveUaDir } = await loadCore();
+verifyCoreBuild(coreRoot);
 const { BLOCK_GRAMMARS } = await import('../../packages/core/dist/plugins/parsers/block-grammars.js');
 const require = createRequire(join(coreRoot, 'package.json'));
 const languages = LanguageRegistry.createDefault();
@@ -82,11 +85,14 @@ async function registryFor(config) {
     registries.set(id, (async () => {
       const registry = new PluginRegistry();
       if (config?.treeSitter) {
+        const { TreeSitterPlugin } = await import('../../packages/core/dist/plugins/tree-sitter-plugin.js');
         const parser = new TreeSitterPlugin([config]);
         await parser.init();
         registry.register(parser);
+      } else {
+        const { registerAllParsers } = await import('../../packages/core/dist/plugins/parsers/index.js');
+        await registerAllParsers(registry);
       }
-      await registerAllParsers(registry);
       return registry;
     })());
   }
