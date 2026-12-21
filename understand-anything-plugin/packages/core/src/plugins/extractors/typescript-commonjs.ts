@@ -1,14 +1,17 @@
 import type { StructuralAnalysis } from "../../types.js";
 import type { TreeSitterNode } from "./types.js";
-import ts from "typescript";
+import { createRequire } from "node:module";
 import type { TypeScriptBindings } from "./typescript-bindings.js";
+
+const require = createRequire(import.meta.url);
 
 export function staticProperty(node: TreeSitterNode | null): string | undefined {
   if (!node) return undefined;
   if (["identifier", "property_identifier", "shorthand_property_identifier", "number"].includes(node.type)) return node.text;
   if (node.type === "string") {
-    const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, node.text);
-    if (scanner.scan() === ts.SyntaxKind.StringLiteral) return scanner.getTokenValue();
+    const typescript = require("typescript") as typeof import("typescript");
+    const scanner = typescript.createScanner(typescript.ScriptTarget.Latest, false, typescript.LanguageVariant.Standard, node.text);
+    if (scanner.scan() === typescript.SyntaxKind.StringLiteral) return scanner.getTokenValue();
   }
   if (node.type === "computed_property_name") return staticProperty(node.namedChildren.find(child => child.type === "string") ?? null);
   return undefined;
