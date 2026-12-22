@@ -27,7 +27,8 @@ const plans = [
     unit: 'per month',
     unitYear: 'per month, billed $48 yearly',
     note: 'Billed monthly',
-    cta: { label: 'Start Pro', href: '/app/upgrade?plan=pro&interval=month', hrefYear: '/app/upgrade?plan=pro&interval=year', style: 'btn-outline' },
+    cta: { label: 'Start free trial', href: '/app/upgrade?plan=pro&interval=month', hrefYear: '/app/upgrade?plan=pro&interval=year', style: 'btn-outline' },
+    trial: true,
     features: ['Everything in Free', 'Upload graphs to the cloud', 'Private graphs or public share links', 'Sync graphs across your computers', 'Incremental updates on every push with GitHub Actions', 'Pull request comments with the changes on the map', 'Notes on the map, kept across updates', 'Hosted MCP for your agents'],
   },
   {
@@ -39,7 +40,8 @@ const plans = [
     unit: 'per member / month',
     unitYear: 'per member / month, billed $96 yearly',
     note: 'Billed monthly',
-    cta: { label: 'Start a team', href: '/app/upgrade?plan=team&interval=month', hrefYear: '/app/upgrade?plan=team&interval=year', style: 'btn-primary' },
+    cta: { label: 'Start free trial', href: '/app/upgrade?plan=team&interval=month', hrefYear: '/app/upgrade?plan=team&interval=year', style: 'btn-primary' },
+    trial: true,
     highlight: true,
     features: ['Everything in Pro', 'One analysis per repository, shared with every member', 'Team notes on any part of the map', 'Shared team workspace', 'Admin and member roles, invite links', 'Multi-repo views across services', "Hosted MCP for your team's agents"],
   },
@@ -101,6 +103,7 @@ const faqs = [
   { q: 'Do I need the cloud to use Understand Anything?', a: 'No. The plugin is free, open source and runs entirely on your machine. Uploading graphs to the cloud is part of the Pro and Team plans: share links, private and team workspaces, hosted MCP and automatic updates.' },
   { q: 'Who pays for the analysis?', a: 'Analysis runs with your own model subscription or API key, locally or in your GitHub Actions. With a cloud plan it runs once per repository: teammates open the uploaded graph without running the analysis themselves, and each push re-analyzes only the files that changed.' },
   { q: 'How are Team seats counted?', a: 'Each member of a team workspace is one seat, and the subscription follows the member count automatically. When someone joins, you pay only for the rest of the current billing period: monthly plans add it to the next invoice, yearly plans charge it when they join. Removing a member credits the unused time toward future invoices.' },
+  { q: 'How does the free trial work?', a: 'Your first Pro or Team subscription starts with 7 free days. You add a card at checkout and nothing is charged until the trial ends. Cancel before then from the billing page in your workspace and you pay nothing. One trial per person.' },
   { q: 'Can I cancel at any time?', a: 'Yes. Manage or cancel from the billing page in your workspace. Your plan stays active until the end of the period you paid for.' },
   { q: 'Can we run it on our own infrastructure?', a: 'Yes. Enterprise includes a self-hosted build that runs on Docker with your own database and storage, plus single sign-on and an audit log.' },
 ];
@@ -140,6 +143,12 @@ const faqs = [
             <>
               <a class={`btn ${p.cta.style} cta m`} href={p.cta.href}>{p.cta.label}</a>
               <a class={`btn ${p.cta.style} cta y`} href={p.cta.hrefYear}>{p.cta.label}</a>
+              {p.trial && (
+                <>
+                  <p class="trial m">7 days free, then billed monthly.<br />Cancel anytime.</p>
+                  <p class="trial y">7 days free, then billed yearly.<br />Cancel anytime.</p>
+                </>
+              )}
             </>
           ) : (
             <a class={`btn ${p.cta.style} cta`} href={p.cta.href}>{p.cta.label}</a>
@@ -346,6 +355,13 @@ const faqs = [
   .cta {
     width: 100%;
     margin-top: 18px;
+  }
+
+  .trial {
+    margin: 8px 0 0;
+    font-size: 0.78rem;
+    text-align: center;
+    color: var(--text-muted);
   }
 
   .plan ul {
