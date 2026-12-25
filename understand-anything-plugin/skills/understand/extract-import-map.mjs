@@ -864,12 +864,22 @@ const REQUIRE_LITERAL_RE = /\brequire\(\s*(['"])([^'"`\n]+?)\1\s*\)/g;
  * comment-or-not heuristic applies uniformly to all matched literals.
  */
 function stripJsLikeComments(content) {
-  return content
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/[^\n]*/g, '');
+  // indexOf, not a `/\*[\s\S]*?\*/` regex: with no closing `*/` the regex
+  // rescans to end of file from every `/*`, which is quadratic on a crafted file.
+  let withoutBlocks = '';
+  let pos = 0;
+  let start;
+  while ((start = content.indexOf('/*', pos)) !== -1) {
+    const end = content.indexOf('*/', start + 2);
+    if (end === -1) break; // unterminated: the rest is kept, not stripped
+    withoutBlocks += content.slice(pos, start);
+    pos = end + 2;
+  }
+  withoutBlocks += content.slice(pos);
+  return withoutBlocks.replace(/\/\/[^\n]*/g, '');
 }
 
-function extractRequireSources(content) {
+export function extractRequireSources(content) {
   const sources = [];
   let m;
   const stripped = stripJsLikeComments(content);
@@ -891,11 +901,14 @@ function extractRequireSources(content) {
  * followed by zero or more `.identifier` segments and an optional trailing
  * `.*` for star-imports. The looser `[\w.*]+` form previously here would
  * match pathological inputs like `import ...` or `import .foo`.
+ *
+ * The indent class excludes line terminators: with `^\s*` every blank line
+ * rescans all the blank lines after it, which is quadratic.
  */
 const KOTLIN_IMPORT_RE =
-  /^\s*import\s+(\w+(?:\.\w+)*(?:\.\*)?)(?:\s+as\s+\w+)?\s*$/gm;
+  /^[^\S\r\n\u2028\u2029]*import\s+(\w+(?:\.\w+)*(?:\.\*)?)(?:\s+as\s+\w+)?\s*$/gm;
 
-function extractKotlinSources(content) {
+export function extractKotlinSources(content) {
   const sources = [];
   let m;
   KOTLIN_IMPORT_RE.lastIndex = 0;
@@ -1473,8 +1486,10 @@ export function resolveSwiftImport(rawImport, file, ctx) {
 // followed by a quoted argument — so a focused regex is reliable.
 // ---------------------------------------------------------------------------
 
+// `\s*(?:\(\s*)?`, not `\s*\(?\s*`: two adjacent `\s*` try every split of a
+// long whitespace run, which is quadratic.
 const RUBY_REQUIRE_RE =
-  /\b(require_relative|require)\s*\(?\s*(['"])([^'"`\n]+?)\2/g;
+  /\b(require_relative|require)\s*(?:\(\s*)?(['"])([^'"`\n]+?)\2/g;
 
 /**
  * Strip Ruby line comments (`# ...` to end of line) before running the
@@ -1490,7 +1505,7 @@ function stripRubyComments(content) {
  * Return [{ kind: 'relative'|'absolute', source }] for every require /
  * require_relative call in a Ruby file.
  */
-function parseRubyImports(content) {
+export function parseRubyImports(content) {
   const out = [];
   let m;
   const stripped = stripRubyComments(content);
@@ -1823,10 +1838,14 @@ export function resolveRustImport(rawImport, file, ctx) {
  * Regex pass for Rust `mod x;` declarations. These are NOT captured by
  * tree-sitter's import field, but they declare a child module on disk that
  * follows the same `<dir>/x.rs` or `<dir>/x/mod.rs` convention.
+ *
+ * Linear on hostile input: the indent class excludes line terminators (see
+ * KOTLIN_IMPORT_RE) and the visibility body stops at the next `(`, so a run
+ * of unclosed `pub(` lines is not rescanned from each one.
  */
-const RUST_MOD_RE = /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(\w+)\s*;\s*$/gm;
+const RUST_MOD_RE = /^[^\S\r\n\u2028\u2029]*(?:pub(?:\s*\([^()]*\))?\s+)?mod\s+(\w+)\s*;\s*$/gm;
 
-function extractRustModSources(content) {
+export function extractRustModSources(content) {
   const sources = [];
   let m;
   // Rust uses the same line + block comment syntax as JS/TS, so we can reuse

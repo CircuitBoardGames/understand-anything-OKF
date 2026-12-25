@@ -335,7 +335,12 @@ function refreshGraphImports(graph, importMap, refreshPaths) {
 
 function normalizeFingerprintStore(raw, baseCommit) {
   if (raw && raw.files && typeof raw.files === 'object' && !Array.isArray(raw.files)) {
-    return raw;
+    // Same rule as prepare-incremental.mjs: a store left by an interrupted run
+    // for another commit must not be carried forward under this one.
+    if (typeof raw.gitCommitHash !== 'string' || baseCommit.startsWith(raw.gitCommitHash)) {
+      return raw;
+    }
+    raw = null;
   }
   return {
     version: '1.0.0',
@@ -436,14 +441,20 @@ async function main() {
     if (!previousGraph || !Array.isArray(previousGraph.nodes) || !Array.isArray(previousGraph.edges)) {
       throw new Error('knowledge-graph.json is missing or invalid; baseline not advanced');
     }
+    // An interrupted run may have saved its graph without advancing meta.json.
+    // The plan was made against the graph prepare preserved, so refresh that one.
+    const graphCommit = previousGraph.project?.gitCommitHash;
+    const snapshot = graphCommit && graphCommit !== plan.baseCommit
+      ? readJson(join(intermediateDir, 'incremental-baseline.json'))
+      : null;
     const refreshedGraph = refreshGraphImports(
-      previousGraph,
+      snapshot?.baseCommit === plan.baseCommit && snapshot.graph ? snapshot.graph : previousGraph,
       scan.importMap ?? {},
       importMapRefreshPaths,
     );
     atomicWriteJson(graphPath, {
       ...refreshedGraph,
-      project: projectMetadata(previousGraph.project, plan, scan),
+      project: projectMetadata(refreshedGraph.project, plan, scan),
     });
     graphWritten = true;
   }

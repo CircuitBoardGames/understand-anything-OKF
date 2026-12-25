@@ -180,6 +180,17 @@ describe('buildBundle — structure', () => {
   });
 });
 
+describe('buildBundle — frontmatter arrays', () => {
+  it('keeps YAML syntax inside a tag from adding keys or items', () => {
+    // A double-quoted YAML scalar with only \\ and \" escaped is also a JSON string, so JSON.parse
+    // reads the flow sequence back without a YAML dependency.
+    const tags = ['x], evil_key: pwned, y: [z', 'a, b', 'say "hi" \\', '# not a comment', 'two\nlines'];
+    const graph = { ...GRAPH, nodes: [{ ...GRAPH.nodes[0], tags }] };
+    const line = /^tags: (.*)$/m.exec(buildBundle(graph).get('runtime/app-ts.md'))[1];
+    expect(JSON.parse(line)).toEqual([...tags.slice(0, 4), 'two lines']);
+  });
+});
+
 describe('portability', () => {
   it('imports cleanly from a CRLF checkout', async () => {
     // Windows checks out CRLF by default. A `#!` line in a module that is IMPORTED (rather than

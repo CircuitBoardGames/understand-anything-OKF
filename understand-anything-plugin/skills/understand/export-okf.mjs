@@ -72,7 +72,7 @@ function frontmatter(fields) {
     if (value === undefined || value === null || value === '') continue;
     if (Array.isArray(value)) {
       if (value.length === 0) continue;
-      lines.push(`${key}: [${value.map((v) => oneLine(v)).join(', ')}]`);
+      lines.push(`${key}: [${value.map(quote).join(', ')}]`);
     } else {
       lines.push(`${key}: ${quote(value)}`);
     }

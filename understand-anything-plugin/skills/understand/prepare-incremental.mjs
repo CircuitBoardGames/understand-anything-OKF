@@ -237,7 +237,15 @@ function isTrackedSymlink(projectRoot, filePath) {
 
 function normalizeFingerprintStore(raw, baseCommit) {
   if (raw && raw.files && typeof raw.files === 'object' && !Array.isArray(raw.files)) {
-    return raw;
+    // The store is saved before meta.json, so a run killed between the two
+    // leaves fingerprints newer than the base. Comparing against them would
+    // report files changed since the base as unchanged and skip them; without
+    // a baseline they are reanalyzed. startsWith: older stores may hold a
+    // short hash.
+    if (typeof raw.gitCommitHash !== 'string' || baseCommit.startsWith(raw.gitCommitHash)) {
+      return raw;
+    }
+    raw = null;
   }
   // Compatibility with the early auto-update prompt, which wrote a bare
   // path -> fingerprint dictionary instead of FingerprintStore.

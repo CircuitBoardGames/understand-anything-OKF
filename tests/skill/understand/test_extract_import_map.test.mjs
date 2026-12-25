@@ -1934,6 +1934,48 @@ describe('extract-import-map.mjs — regex comment-strip resilience', () => {
   });
 });
 
+describe('extract-import-map.mjs — regex passes stay linear on hostile files', () => {
+  // Best of three, so one scheduler pause does not decide the result.
+  function bestMs(fn, content) {
+    let best = Infinity;
+    for (let i = 0; i < 3; i++) {
+      const start = performance.now();
+      fn(content);
+      best = Math.min(best, performance.now() - start);
+    }
+    return best;
+  }
+
+  // Three doublings: linear work grows 8x, quadratic 64x. The bound sits
+  // between them, and the 1 ms floor keeps timer noise out of the small size.
+  it.each([
+    ['unclosed /* in JS', 'extractRequireSources', n => '/* '.repeat(n)],
+    ['unclosed /* in Rust', 'extractRustModSources', n => '/* '.repeat(n)],
+    ['blank lines in Rust', 'extractRustModSources', n => '\n'.repeat(n)],
+    ['unclosed pub( in Rust', 'extractRustModSources', n => 'pub(\n'.repeat(n)],
+    ['blank lines in Kotlin', 'extractKotlinSources', n => '\n'.repeat(n)],
+    ['spaces after require in Ruby', 'parseRubyImports', n => `require${' '.repeat(n)}x`],
+  ])('%s', { timeout: 60_000 }, async (_name, exportName, build) => {
+    const fn = (await import(pathToFileURL(SCRIPT).href))[exportName];
+    const small = bestMs(fn, build(2_000));
+    const large = bestMs(fn, build(16_000));
+    expect(large).toBeLessThan(24 * Math.max(small, 1));
+  });
+
+  it('strips the same comments as before', async () => {
+    const { extractRequireSources } = await import(pathToFileURL(SCRIPT).href);
+    const r = name => `require('./${name}')`;
+    expect(extractRequireSources(`/* ${r('a')} */ ${r('b')}`)).toEqual(['./b']);
+    expect(extractRequireSources(`/*/ ${r('a')} */ ${r('b')}`)).toEqual(['./b']);
+    expect(extractRequireSources(`/**/${r('a')}/* x\n${r('b')} **/${r('c')}`)).toEqual(['./a', './c']);
+    // An unterminated block comment strips nothing.
+    expect(extractRequireSources(`${r('a')} /* ${r('b')}`)).toEqual(['./a', './b']);
+    // String contents are not honored: markers inside a string still count.
+    expect(extractRequireSources(`x = '/*'; ${r('a')}; y = '*/'; ${r('b')}`)).toEqual(['./b']);
+    expect(extractRequireSources(`u = 'http://h'; ${r('a')}\n${r('b')}`)).toEqual(['./b']);
+  });
+});
+
 describe('extract-import-map.mjs — Kotlin import grammar', () => {
   let projectRoot;
 

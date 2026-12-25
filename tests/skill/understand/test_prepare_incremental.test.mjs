@@ -1535,6 +1535,81 @@ describe('finalize-incremental.mjs', { timeout: 30_000 }, () => {
   });
 });
 
+describe('finalize killed before meta.json is saved', { timeout: 60_000 }, () => {
+  const source = (name, value) => `export function ${name}() { return ${value}; }\n`;
+
+  function finalizeWith(root, analyzedPaths, summary) {
+    const intermediate = join(root, '.ua', 'intermediate');
+    const retained = JSON.parse(readFileSync(join(intermediate, 'batch-existing.json'), 'utf-8'));
+    const analyzed = analyzedPaths.map(filePath => ({
+      id: `file:${filePath}`,
+      type: 'file',
+      name: filePath.split('/').at(-1),
+      filePath,
+      summary,
+      tags: ['fixture'],
+      complexity: 'simple',
+    }));
+    writeFileSync(
+      join(intermediate, 'assembled-graph.json'),
+      JSON.stringify({ nodes: [...retained.nodes, ...analyzed], edges: retained.edges }),
+      'utf-8',
+    );
+    run(process.execPath, [finalizeScript, root], root);
+  }
+
+  // Leaves what a kill between two saves leaves: the graph (and, by default,
+  // the fingerprints) of the new commit beside files still at the base.
+  function setupInterruptedRun(unsaved = ['meta.json']) {
+    const { root, baseCommit } = setupRepository(Object.fromEntries(
+      ['a', 'b', 'c', 'd', 'e', 'f'].map(name => [`src/${name}.ts`, source(name, 1)]),
+    ));
+    const before = unsaved.map(name => readFileSync(join(root, '.ua', name), 'utf-8'));
+    writeProjectFile(root, 'src/a.ts', source('changedA', 1));
+    commit(root, 'change a');
+    expect(prepare(root, baseCommit).plan.filesToReanalyze).toEqual(['src/a.ts']);
+    finalizeWith(root, ['src/a.ts'], 'interrupted');
+    unsaved.forEach((name, i) => writeFileSync(join(root, '.ua', name), before[i], 'utf-8'));
+    return { root, baseCommit };
+  }
+
+  it('reanalyzes the interrupted files together with the next commit', () => {
+    const { root, baseCommit } = setupInterruptedRun();
+    writeProjectFile(root, 'src/b.ts', source('changedB', 1));
+    commit(root, 'change b');
+
+    // The graph prepare works from is the preserved base graph, which does not
+    // have the new src/a.ts, so skipping it here would lose it for good.
+    expect(prepare(root, baseCommit).plan.filesToReanalyze).toEqual(['src/a.ts', 'src/b.ts']);
+  });
+
+  it('does not carry fingerprints of the abandoned commit into the next baseline', () => {
+    const { root, baseCommit } = setupInterruptedRun();
+    git(root, ['reset', '--hard', baseCommit]);
+    writeProjectFile(root, 'src/b.ts', source('changedB', 1));
+    const replacement = commit(root, 'change b instead');
+    expect(prepare(root, baseCommit).plan.filesToReanalyze).toEqual(['src/b.ts']);
+    finalizeWith(root, ['src/b.ts'], 'replacement');
+
+    writeProjectFile(root, 'src/a.ts', source('changedA', 1));
+    commit(root, 'change a again');
+    expect(prepare(root, replacement).plan.filesToReanalyze).toEqual(['src/a.ts']);
+  });
+
+  it('does not publish the abandoned graph when the next commit needs no analysis', () => {
+    const { root, baseCommit } = setupInterruptedRun(['fingerprints.json', 'meta.json']);
+    git(root, ['reset', '--hard', baseCommit]);
+    writeProjectFile(root, 'src/b.ts', source('b', 2));
+    const replacement = commit(root, 'cosmetic change to b');
+    expect(prepare(root, baseCommit).plan.action).toBe('SKIP');
+    run(process.execPath, [finalizeScript, root], root);
+
+    const graph = JSON.parse(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf-8'));
+    expect(graph.project.gitCommitHash).toBe(replacement);
+    expect(graph.nodes.find(node => node.id === 'file:src/a.ts').summary).toBe('src/a.ts');
+  });
+});
+
 describe('finalize rollback after the graph is saved', { timeout: 30_000 }, () => {
   function setupSkipRun() {
     const { root, baseCommit } = setupRepository({
