@@ -369,6 +369,19 @@ async function loadTsConfigs(projectRoot, files) {
 }
 
 /**
+ * The module path a go.mod declares, or ''. indexOf, not `/\/\/.*$/`: `.` stops at
+ * a lone CR, so the regex starts again from every later `//`, which is quadratic.
+ */
+export function goModuleName(raw) {
+  for (const line of raw.split(/\r?\n/)) {
+    const comment = line.indexOf('//');
+    const trimmed = (comment < 0 ? line : line.slice(0, comment)).trim();
+    if (trimmed.startsWith('module ')) return trimmed.slice('module '.length).trim();
+  }
+  return '';
+}
+
+/**
  * Load every `go.mod` discovered in the input file list and extract its
  * `module <name>` line. Returns `Map<dirPath, moduleName>` where `dirPath`
  * is the project-relative POSIX directory containing the go.mod (empty
@@ -420,13 +433,7 @@ async function loadGoModules(projectRoot, files) {
       );
       continue;
     }
-    let moduleName = '';
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.replace(/\/\/.*$/, '').trim();
-      if (!trimmed.startsWith('module ')) continue;
-      moduleName = trimmed.slice('module '.length).trim();
-      break;
-    }
+    const moduleName = goModuleName(raw);
     if (!moduleName) {
       failures.push({
         path: p,

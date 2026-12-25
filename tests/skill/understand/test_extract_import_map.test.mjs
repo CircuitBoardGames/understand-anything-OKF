@@ -1954,12 +1954,19 @@ describe('extract-import-map.mjs — regex passes stay linear on hostile files',
     ['blank lines in Rust', 'extractRustModSources', n => '\n'.repeat(n)],
     ['unclosed pub( in Rust', 'extractRustModSources', n => 'pub(\n'.repeat(n)],
     ['blank lines in Kotlin', 'extractKotlinSources', n => '\n'.repeat(n)],
+    ['slashes before a lone CR in go.mod', 'goModuleName', n => `${'/'.repeat(n)}\rx\nmodule m\n`],
     ['spaces after require in Ruby', 'parseRubyImports', n => `require${' '.repeat(n)}x`],
   ])('%s', { timeout: 60_000 }, async (_name, exportName, build) => {
     const fn = (await import(pathToFileURL(SCRIPT).href))[exportName];
     const small = bestMs(fn, build(2_000));
     const large = bestMs(fn, build(16_000));
     expect(large).toBeLessThan(24 * Math.max(small, 1));
+  });
+
+  it('reads the module path of a go.mod as before', async () => {
+    const { goModuleName } = await import(pathToFileURL(SCRIPT).href);
+    expect(goModuleName('// module no\r\n  module example.com/a // why\r\ngo 1.21\n')).toBe('example.com/a');
+    expect(goModuleName('go 1.21\n')).toBe('');
   });
 
   it('strips the same comments as before', async () => {

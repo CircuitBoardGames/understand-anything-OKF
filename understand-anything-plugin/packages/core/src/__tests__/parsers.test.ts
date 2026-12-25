@@ -417,6 +417,22 @@ describe("ProtobufParser", () => {
     expect(result.definitions![0].fields).toContain("emails");
   });
 
+  it.each(["message", "enum"])("reads a %s with very many blank lines in linear time", (kind) => {
+    const bestMs = (n: number) => {
+      const content = `${kind} A {${"\n".repeat(n)}}`;
+      let best = Infinity;
+      for (let i = 0; i < 3; i++) {
+        const start = performance.now();
+        parser.analyzeFile("a.proto", content);
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    };
+    // Three doublings: linear work grows 8x, quadratic 64x.
+    const small = bestMs(4_000);
+    expect(bestMs(32_000)).toBeLessThan(24 * Math.max(small, 1));
+  }, 60_000);
+
   it("extracts enum definitions", () => {
     const content = "enum Status {\n  UNKNOWN = 0;\n  ACTIVE = 1;\n  INACTIVE = 2;\n}";
     const result = parser.analyzeFile("status.proto", content);

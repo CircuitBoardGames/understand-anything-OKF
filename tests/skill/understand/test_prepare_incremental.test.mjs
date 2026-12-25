@@ -1596,6 +1596,38 @@ describe('finalize killed before meta.json is saved', { timeout: 60_000 }, () =>
     expect(prepare(root, replacement).plan.filesToReanalyze).toEqual(['src/a.ts']);
   });
 
+  it('keeps the fingerprints of unchanged files when the same HEAD is finalized again', () => {
+    const { root, baseCommit } = setupInterruptedRun();
+    expect(prepare(root, baseCommit).plan.filesToReanalyze).toEqual(['src/a.ts']);
+    finalizeWith(root, ['src/a.ts'], 'retried');
+
+    const { files } = JSON.parse(readFileSync(join(root, '.ua', 'fingerprints.json'), 'utf-8'));
+    expect(Object.keys(files).filter(path => path.startsWith('src/'))).toHaveLength(6);
+  });
+
+  it('keeps the base layers and tour, not those of an abandoned deletion', () => {
+    const { root, baseCommit } = setupRepository({
+      'src/a.ts': source('a', 1), 'src/b.ts': source('b', 1), 'src/c.ts': source('c', 1),
+    });
+    const names = ['fingerprints.json', 'meta.json'];
+    const before = names.map(name => readFileSync(join(root, '.ua', name), 'utf-8'));
+    git(root, ['rm', '-q', 'src/a.ts']);
+    commit(root, 'delete a');
+    prepare(root, baseCommit);
+    finalizeWith(root, [], 'abandoned');
+    names.forEach((name, i) => writeFileSync(join(root, '.ua', name), before[i], 'utf-8'));
+
+    git(root, ['reset', '--hard', baseCommit]);
+    writeProjectFile(root, 'src/b.ts', source('changedB', 1));
+    commit(root, 'change b instead');
+    expect(prepare(root, baseCommit).plan.action).toBe('PARTIAL_UPDATE');
+    finalizeWith(root, ['src/b.ts'], 'replacement');
+
+    const graph = JSON.parse(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf-8'));
+    expect(graph.tour[0].nodeIds).toContain('file:src/a.ts');
+    expect(graph.layers.find(layer => layer.id === 'layer:source').nodeIds).toContain('file:src/a.ts');
+  });
+
   it('does not publish the abandoned graph when the next commit needs no analysis', () => {
     const { root, baseCommit } = setupInterruptedRun(['fingerprints.json', 'meta.json']);
     git(root, ['reset', '--hard', baseCommit]);

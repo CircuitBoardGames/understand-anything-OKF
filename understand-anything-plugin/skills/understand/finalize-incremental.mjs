@@ -333,11 +333,13 @@ function refreshGraphImports(graph, importMap, refreshPaths) {
   return { ...graph, edges };
 }
 
-function normalizeFingerprintStore(raw, baseCommit) {
+function normalizeFingerprintStore(raw, { baseCommit, headCommit }) {
   if (raw && raw.files && typeof raw.files === 'object' && !Array.isArray(raw.files)) {
     // Same rule as prepare-incremental.mjs: a store left by an interrupted run
-    // for another commit must not be carried forward under this one.
-    if (typeof raw.gitCommitHash !== 'string' || baseCommit.startsWith(raw.gitCommitHash)) {
+    // for another commit must not be carried forward under this one. One of this
+    // plan's own HEAD is this finalize, run before: its other entries are good.
+    if (typeof raw.gitCommitHash !== 'string'
+      || baseCommit.startsWith(raw.gitCommitHash) || headCommit.startsWith(raw.gitCommitHash)) {
       return raw;
     }
     raw = null;
@@ -360,7 +362,7 @@ function isGeneratedOnly(plan) {
 
 function patchFingerprints(uaDir, plan, patch) {
   const fingerprintPath = join(uaDir, 'fingerprints.json');
-  const store = normalizeFingerprintStore(readJson(fingerprintPath, null), plan.baseCommit);
+  const store = normalizeFingerprintStore(readJson(fingerprintPath, null), plan);
   const files = { ...store.files };
   for (const filePath of patch.deletedFiles ?? []) delete files[filePath];
   for (const [filePath, fingerprint] of Object.entries(patch.files ?? {})) {
@@ -437,18 +439,20 @@ async function main() {
   let previousGraph = readJson(graphPath, null);
   let graphWritten = false;
 
+  // An interrupted run may have saved its graph without advancing meta.json.
+  // The plan was made against the graph prepare preserved, so build on that one.
+  const graphCommit = previousGraph?.project?.gitCommitHash;
+  const snapshot = graphCommit && graphCommit !== plan.baseCommit
+    ? readJson(join(intermediateDir, 'incremental-baseline.json'), null)
+    : null;
+  const baseGraph = (snapshot?.baseCommit === plan.baseCommit && snapshot.graph) || previousGraph || {};
+
   if (plan.action === 'SKIP') {
     if (!previousGraph || !Array.isArray(previousGraph.nodes) || !Array.isArray(previousGraph.edges)) {
       throw new Error('knowledge-graph.json is missing or invalid; baseline not advanced');
     }
-    // An interrupted run may have saved its graph without advancing meta.json.
-    // The plan was made against the graph prepare preserved, so refresh that one.
-    const graphCommit = previousGraph.project?.gitCommitHash;
-    const snapshot = graphCommit && graphCommit !== plan.baseCommit
-      ? readJson(join(intermediateDir, 'incremental-baseline.json'))
-      : null;
     const refreshedGraph = refreshGraphImports(
-      snapshot?.baseCommit === plan.baseCommit && snapshot.graph ? snapshot.graph : previousGraph,
+      baseGraph,
       scan.importMap ?? {},
       importMapRefreshPaths,
     );
@@ -460,7 +464,6 @@ async function main() {
   }
 
   if (plan.action !== 'SKIP') {
-    const baseGraph = previousGraph ?? {};
     const assembledRaw = readJson(join(intermediateDir, 'assembled-graph.json'));
     if (!assembledRaw || !Array.isArray(assembledRaw.nodes) || !Array.isArray(assembledRaw.edges)) {
       throw new Error('assembled-graph.json is missing or invalid; baseline not advanced');

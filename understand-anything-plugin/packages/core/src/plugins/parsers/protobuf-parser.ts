@@ -97,7 +97,7 @@ export class ProtobufParser implements AnalyzerPlugin {
     const closeBrace = this.findClosingBrace(afterMsg);
     const body = afterMsg.slice(openBrace + 1, closeBrace);
 
-    const fieldRegex = /^\s*(?:repeated\s+|optional\s+|required\s+|map<[^>]+>\s+)?\w+\s+(\w+)\s*=/gm;
+    const fieldRegex = /^[^\S\r\n\u2028\u2029]*(?:repeated\s+|optional\s+|required\s+|map<[^>]+>\s+)?\w+\s+(\w+)\s*=/gm;
     let match;
     while ((match = fieldRegex.exec(body)) !== null) {
       fields.push(match[1]);
@@ -115,7 +115,7 @@ export class ProtobufParser implements AnalyzerPlugin {
     const closeBrace = this.findClosingBrace(afterEnum);
     const body = afterEnum.slice(openBrace + 1, closeBrace);
 
-    const valueRegex = /^\s*(\w+)\s*=/gm;
+    const valueRegex = /^[^\S\r\n\u2028\u2029]*(\w+)\s*=/gm;
     let match;
     while ((match = valueRegex.exec(body)) !== null) {
       values.push(match[1]);
