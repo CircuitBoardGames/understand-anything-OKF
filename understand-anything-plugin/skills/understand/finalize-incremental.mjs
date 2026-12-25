@@ -9,11 +9,13 @@
  * dangling-reference cleanup and local layer placement, then atomically saves
  * knowledge-graph.json. Only after that succeeds does it patch fingerprints
  * and advance meta.json. SKIP applies the fingerprint/meta patch only; a
- * generated-artifact-only SKIP deliberately advances nothing.
+ * generated-artifact-only SKIP deliberately advances nothing. Refuses while
+ * another prepare or finalize runs in the same checkout (run-lock.mjs).
  */
 
 import { createRequire } from 'node:module';
 import { resolvePluginRoot } from './plugin-root.mjs';
+import { acquireRunLock } from './run-lock.mjs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -410,6 +412,7 @@ async function main() {
   const projectRoot = realpathSync(args[0]);
   const uaDir = resolveUaDir(projectRoot);
   const intermediateDir = join(uaDir, 'intermediate');
+  acquireRunLock(intermediateDir);
   const plan = readJson(join(intermediateDir, 'incremental-plan.json'));
   const patch = readJson(join(intermediateDir, 'fingerprint-patch.json'));
   const scan = readJson(join(intermediateDir, 'scan-result.json'), { totalFiles: 0 });
@@ -420,10 +423,6 @@ async function main() {
 
   if (plan.action === 'FULL_UPDATE') {
     throw new Error('FULL_UPDATE must run the full /understand pipeline');
-  }
-  if (plan.action === 'SKIP' && isGeneratedOnly(plan)) {
-    process.stdout.write('Generated artifacts only: analysis baseline unchanged\n');
-    return;
   }
 
   const graphPath = join(uaDir, 'knowledge-graph.json');
@@ -442,10 +441,25 @@ async function main() {
   // An interrupted run may have saved its graph without advancing meta.json.
   // The plan was made against the graph prepare preserved, so build on that one.
   const graphCommit = previousGraph?.project?.gitCommitHash;
-  const snapshot = graphCommit && graphCommit !== plan.baseCommit
-    ? readJson(join(intermediateDir, 'incremental-baseline.json'), null)
-    : null;
-  const baseGraph = (snapshot?.baseCommit === plan.baseCommit && snapshot.graph) || previousGraph || {};
+  const abandoned = Boolean(graphCommit) && graphCommit !== plan.baseCommit;
+  let baseGraph = previousGraph ?? {};
+  if (abandoned) {
+    const snapshot = readJson(join(intermediateDir, 'incremental-baseline.json'), null);
+    if (snapshot?.baseCommit !== plan.baseCommit || !snapshot.graph) {
+      throw new Error(
+        'knowledge-graph.json is of another commit than the plan, and incremental-baseline.json ' +
+        'does not have the graph of its base; baseline not advanced. Run /understand --full',
+      );
+    }
+    baseGraph = snapshot.graph;
+  }
+
+  if (plan.action === 'SKIP' && isGeneratedOnly(plan)) {
+    // Nothing advances, but an abandoned graph must not stay published.
+    if (abandoned) atomicWriteJson(graphPath, baseGraph);
+    process.stdout.write('Generated artifacts only: analysis baseline unchanged\n');
+    return;
+  }
 
   if (plan.action === 'SKIP') {
     if (!previousGraph || !Array.isArray(previousGraph.nodes) || !Array.isArray(previousGraph.edges)) {

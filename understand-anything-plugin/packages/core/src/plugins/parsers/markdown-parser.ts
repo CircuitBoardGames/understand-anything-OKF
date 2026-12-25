@@ -22,18 +22,33 @@ export class MarkdownParser implements AnalyzerPlugin {
 
   extractReferences(filePath: string, content: string): ReferenceResolution[] {
     const refs: ReferenceResolution[] = [];
-    const linkRegex = /!?\[([^\]]*)\]\(([^)]+)\)/g;
-    let match;
-    while ((match = linkRegex.exec(content)) !== null) {
-      const target = match[2];
-      if (target.startsWith("http")) continue; // Skip external URLs
-      const line = content.slice(0, match.index).split("\n").length;
-      refs.push({
-        source: filePath,
-        target,
-        referenceType: match[0].startsWith("!") ? "image" : "file",
-        line,
-      });
+    // [label](target), one pass over the text. A regex starts again at every
+    // "[" and takes the square of the length on a file full of them.
+    let line = 1;
+    let counted = 0; // Newlines before this index are in `line`.
+    let open = content.indexOf("[");
+    while (open !== -1) {
+      const close = content.indexOf("]", open);
+      if (close === -1) break;
+      let next = close + 1;
+      if (content[next] === "(") {
+        const end = content.indexOf(")", next);
+        if (end === -1) break; // No later link can end either.
+        const target = content.slice(next + 1, end);
+        if (target) {
+          next = end + 1;
+          if (!target.startsWith("http")) { // Skip external URLs
+            for (; counted < open; counted++) if (content[counted] === "\n") line++;
+            refs.push({
+              source: filePath,
+              target,
+              referenceType: content[open - 1] === "!" ? "image" : "file",
+              line,
+            });
+          }
+        }
+      }
+      open = content.indexOf("[", next);
     }
     return refs;
   }

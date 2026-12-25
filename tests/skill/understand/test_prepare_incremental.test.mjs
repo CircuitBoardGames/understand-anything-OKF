@@ -1,19 +1,24 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   chmodSync,
+  closeSync,
+  constants,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { pidSpace } from '../../../understand-anything-plugin/skills/understand/run-lock.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, '../../..');
@@ -1639,6 +1644,156 @@ describe('finalize killed before meta.json is saved', { timeout: 60_000 }, () =>
     const graph = JSON.parse(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf-8'));
     expect(graph.project.gitCommitHash).toBe(replacement);
     expect(graph.nodes.find(node => node.id === 'file:src/a.ts').summary).toBe('src/a.ts');
+  });
+
+  it('puts the base graph back when the next commit holds generated files only', () => {
+    const { root, baseCommit } = setupInterruptedRun(['fingerprints.json', 'meta.json']);
+    git(root, ['reset', '--hard', baseCommit]);
+    writeProjectFile(root, '.ua/tracked-generated.json', '{}\n');
+    commit(root, 'generated output', { forcePaths: ['.ua/tracked-generated.json'] });
+    const { plan } = prepare(root, baseCommit);
+    expect(plan.action).toBe('SKIP');
+    expect(plan.generatedArtifactFiles).toEqual(['.ua/tracked-generated.json']);
+    run(process.execPath, [finalizeScript, root], root);
+
+    const read = name => JSON.parse(readFileSync(join(root, '.ua', name), 'utf-8'));
+    const graph = read('knowledge-graph.json');
+    expect(graph.nodes.find(node => node.id === 'file:src/a.ts').summary).toBe('src/a.ts');
+    expect(graph.project.gitCommitHash).toBe(baseCommit);
+    expect(read('meta.json').gitCommitHash).toBe(baseCommit);
+  });
+
+  it('stops when the preserved base graph is lost and the saved graph is of another commit', () => {
+    const { root, baseCommit } = setupInterruptedRun(['fingerprints.json', 'meta.json']);
+    git(root, ['reset', '--hard', baseCommit]);
+    writeProjectFile(root, 'src/b.ts', source('b', 2));
+    commit(root, 'cosmetic change to b');
+    expect(prepare(root, baseCommit).plan.action).toBe('SKIP');
+    unlinkSync(join(root, '.ua', 'intermediate', 'incremental-baseline.json'));
+    const saved = () => ['knowledge-graph.json', 'fingerprints.json', 'meta.json']
+      .map(name => readFileSync(join(root, '.ua', name), 'utf-8'));
+    const before = saved();
+
+    const result = spawnSync(process.execPath, [finalizeScript, root], { encoding: 'utf-8' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('incremental-baseline.json');
+    expect(saved()).toEqual(before);
+  });
+});
+
+describe('two updates on one checkout', { timeout: 60_000 }, () => {
+  const source = (name, value) => `export function ${name}() { return ${value}; }\n`;
+
+  // Every commit here is cosmetic, so an update is a prepare and a finalize.
+  function setupPlannedUpdate() {
+    const { root, baseCommit } = setupRepository(Object.fromEntries(
+      ['a', 'b', 'c', 'd'].map(name => [`src/${name}.ts`, source(name, 1)]),
+    ));
+    writeProjectFile(root, 'src/a.ts', source('a', 2));
+    commit(root, 'cosmetic change to a');
+    expect(prepare(root, baseCommit).plan.action).toBe('SKIP');
+    return {
+      root,
+      baseCommit,
+      lockPath: join(root, '.ua', 'intermediate', 'run.lock'),
+      commitOf: name => {
+        const json = JSON.parse(readFileSync(join(root, '.ua', name), 'utf-8'));
+        return (json.project ?? json).gitCommitHash;
+      },
+    };
+  }
+
+  const attempt = (script, ...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf-8' });
+
+  // Holds a finalize between its graph save and its meta save: it reads the
+  // fingerprints there, and a FIFO in their place makes that read wait.
+  async function startHeldFinalize(root) {
+    const path = join(root, '.ua', 'fingerprints.json');
+    const content = readFileSync(path, 'utf-8');
+    unlinkSync(path);
+    run('mkfifo', [path], root);
+    const child = spawn(process.execPath, [finalizeScript, root], { stdio: 'ignore' });
+    const exited = new Promise(done => child.on('exit', done));
+    let fd;
+    while (fd === undefined) {
+      try {
+        // Without a reader on the FIFO this open fails with ENXIO.
+        fd = openSync(path, constants.O_WRONLY | constants.O_NONBLOCK);
+      } catch (error) {
+        if (error.code !== 'ENXIO') throw error;
+        if (child.exitCode !== null) throw new Error('finalize ended before it read the fingerprints');
+        await new Promise(done => setTimeout(done, 10));
+      }
+    }
+    unlinkSync(path);
+    writeFileSync(path, content, 'utf-8');
+    return {
+      child,
+      exited,
+      release() {
+        writeFileSync(fd, content, 'utf-8');
+        closeSync(fd);
+        return exited;
+      },
+      close: () => closeSync(fd),
+    };
+  }
+
+  it.skipIf(process.platform === 'win32')('keeps graph and meta on one commit when a second update starts inside a finalize', async () => {
+    const { root, baseCommit, lockPath, commitOf } = setupPlannedUpdate();
+    const first = await startHeldFinalize(root);
+    writeProjectFile(root, 'src/b.ts', source('b', 2));
+    commit(root, 'cosmetic change to b');
+    const second = [attempt(prepareScript, root, baseCommit), attempt(finalizeScript, root)];
+    expect(await first.release()).toBe(0);
+
+    expect(commitOf('knowledge-graph.json')).toBe(commitOf('meta.json'));
+    for (const result of second) {
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('Another incremental update');
+    }
+
+    // The refused update goes through once the first one has ended.
+    expect(existsSync(lockPath)).toBe(false);
+    prepare(root, commitOf('meta.json'));
+    run(process.execPath, [finalizeScript, root], root);
+    expect(commitOf('meta.json')).toBe(git(root, ['rev-parse', 'HEAD']));
+  });
+
+  it.skipIf(process.platform === 'win32')('takes over the lock of a killed finalize', async () => {
+    const { root, baseCommit, lockPath, commitOf } = setupPlannedUpdate();
+    const killed = await startHeldFinalize(root);
+    killed.child.kill('SIGKILL');
+    await killed.exited;
+    killed.close();
+    expect(existsSync(lockPath)).toBe(true);
+
+    prepare(root, baseCommit);
+    run(process.execPath, [finalizeScript, root], root);
+    expect(commitOf('meta.json')).toBe(git(root, ['rev-parse', 'HEAD']));
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  // No process here has this pid, which says nothing about another namespace.
+  const endedPid = spawnSync(process.execPath, ['--version']).pid;
+
+  it.each([
+    ['whose pid another process has now', { pid: process.pid }],
+    ['of another pid namespace or host', { pid: endedPid, pidSpace: 'elsewhere' }],
+    ['that was never filled in', null],
+  ])('refuses for a recent lock %s, and takes an old one over', (_name, holder) => {
+    const { root, lockPath, commitOf } = setupPlannedUpdate();
+    // The pid space of this process is the one the scripts write.
+    writeFileSync(lockPath, holder ? JSON.stringify({ pidSpace: pidSpace(), ...holder }) : '', 'utf-8');
+    const refused = attempt(finalizeScript, root);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('Another incremental update');
+    expect(existsSync(lockPath)).toBe(true);
+
+    const old = new Date(Date.now() - 11 * 60_000);
+    utimesSync(lockPath, old, old);
+    run(process.execPath, [finalizeScript, root], root);
+    expect(commitOf('meta.json')).toBe(git(root, ['rev-parse', 'HEAD']));
   });
 });
 

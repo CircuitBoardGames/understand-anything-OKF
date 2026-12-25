@@ -193,6 +193,19 @@ class TestLowercaseWikiStillWorks(unittest.TestCase):
             edge_keys,
         )
 
+    def test_frontmatter_tag_list_loses_its_brackets_and_quotes(self) -> None:
+        for value, expected in (
+            ('[ml, "deep learning", \'nlp\']', ["concepts", "deep learning", "ml", "nlp"]),
+            ("ml, nlp", ["concepts", "ml", "nlp"]),
+            ("[]", ["concepts"]),
+        ):
+            with self.subTest(value=value):
+                (self.tmp / "concepts" / "attention.md").write_text(
+                    f"---\ntags: {value}\n---\n# Attention\n\nAll you need.\n", encoding="utf-8"
+                )
+                by_id = {n["id"]: n for n in pkb.parse_wiki(self.tmp)["nodes"]}
+                self.assertEqual(by_id["article:concepts/attention"]["tags"], expected)
+
 
 if __name__ == "__main__":
     unittest.main()

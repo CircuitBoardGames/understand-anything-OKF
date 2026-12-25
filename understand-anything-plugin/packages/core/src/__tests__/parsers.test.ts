@@ -47,6 +47,31 @@ describe("MarkdownParser", () => {
     expect(refs[0].target).toBe("./file.md");
   });
 
+  it("reads brackets inside a label, links over lines and broken links", () => {
+    const content = "[a [b](one.md)\n[x]() [y] (no) ![\nz](two.png)\n[](three.md) [open](four.md";
+    expect(parser.extractReferences!("README.md", content)).toEqual([
+      { source: "README.md", target: "one.md", referenceType: "file", line: 1 },
+      { source: "README.md", target: "two.png", referenceType: "image", line: 2 },
+      { source: "README.md", target: "three.md", referenceType: "file", line: 4 },
+    ]);
+  });
+
+  it.each(["[", "[](", "[a](b)\n"])("reads references in very many %j in linear time", (unit) => {
+    const bestMs = (n: number) => {
+      const content = unit.repeat(n);
+      let best = Infinity;
+      for (let i = 0; i < 3; i++) {
+        const start = performance.now();
+        parser.extractReferences!("a.md", content);
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    };
+    // Four doublings: linear work grows 16x, quadratic 256x.
+    const small = bestMs(500);
+    expect(bestMs(8_000)).toBeLessThan(48 * Math.max(small, 0.2));
+  }, 60_000);
+
   it("returns empty sections for empty content", () => {
     const result = parser.analyzeFile("empty.md", "");
     expect(result.sections).toHaveLength(0);

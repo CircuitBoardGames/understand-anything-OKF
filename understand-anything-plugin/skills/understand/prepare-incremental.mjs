@@ -18,16 +18,19 @@
  * only changes are generated analysis artifacts). All git subprocess
  * arguments are parameterized and all path lists use Git's NUL-delimited
  * format so spaces, renames, and non-ASCII filenames round-trip safely.
+ *
+ * Refuses while another prepare or finalize runs in the same checkout
+ * (run-lock.mjs).
  */
 
 import { createRequire } from 'node:module';
 import { resolvePluginRoot } from './plugin-root.mjs';
+import { acquireRunLock } from './run-lock.mjs';
 import { dirname, basename, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   existsSync,
   lstatSync,
-  mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -489,7 +492,7 @@ async function main() {
   const projectRoot = realpathSync(args.projectRoot);
   const uaDir = resolveUaDir(projectRoot);
   const intermediateDir = join(uaDir, 'intermediate');
-  mkdirSync(intermediateDir, { recursive: true });
+  acquireRunLock(intermediateDir);
 
   const baseCommit = resolveCommit(projectRoot, args.baseCommit);
   const headCommit = resolveCommit(projectRoot, 'HEAD');
