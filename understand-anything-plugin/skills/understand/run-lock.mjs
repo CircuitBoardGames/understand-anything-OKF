@@ -28,7 +28,8 @@ export function pidSpace() {
 }
 
 function isAbandoned(lockPath) {
-  if (Date.now() - statSync(lockPath).mtimeMs > MAX_AGE_MS) return true;
+  // Either way: after a clock jump the lock can have a time in the future.
+  if (Math.abs(Date.now() - statSync(lockPath).mtimeMs) > MAX_AGE_MS) return true;
   let holder;
   try {
     holder = JSON.parse(readFileSync(lockPath, 'utf-8'));

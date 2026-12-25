@@ -26,7 +26,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { validateIncrementalSymbols, formatSymbolReport } from './validate-incremental-symbols.mjs';
+import { git, validateIncrementalSymbols, formatSymbolReport } from './validate-incremental-symbols.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolvePluginRoot(__dirname);
@@ -404,6 +404,16 @@ function projectMetadata(previousProject, plan, scan) {
   };
 }
 
+/** Whether `commit` is in the history of `head`. A commit this checkout does not have is not. */
+function isAncestor(root, commit, head) {
+  try {
+    git(root, ['merge-base', '--is-ancestor', commit, head]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args.length !== 1 || args[0].startsWith('--')) {
@@ -441,7 +451,11 @@ async function main() {
   // An interrupted run may have saved its graph without advancing meta.json.
   // The plan was made against the graph prepare preserved, so build on that one.
   const graphCommit = previousGraph?.project?.gitCommitHash;
-  const abandoned = Boolean(graphCommit) && graphCommit !== plan.baseCommit;
+  const generatedOnly = plan.action === 'SKIP' && isGeneratedOnly(plan);
+  const abandoned = Boolean(graphCommit) && graphCommit !== plan.baseCommit
+    // Only generated files since the base: a graph of a commit in HEAD's history is a newer
+    // one that is as good (a full run that stopped before meta.json, a merged subdomain).
+    && !(generatedOnly && isAncestor(projectRoot, graphCommit, plan.headCommit));
   let baseGraph = previousGraph ?? {};
   if (abandoned) {
     const snapshot = readJson(join(intermediateDir, 'incremental-baseline.json'), null);
@@ -454,7 +468,7 @@ async function main() {
     baseGraph = snapshot.graph;
   }
 
-  if (plan.action === 'SKIP' && isGeneratedOnly(plan)) {
+  if (generatedOnly) {
     // Nothing advances, but an abandoned graph must not stay published.
     if (abandoned) atomicWriteJson(graphPath, baseGraph);
     process.stdout.write('Generated artifacts only: analysis baseline unchanged\n');

@@ -198,6 +198,7 @@ class TestLowercaseWikiStillWorks(unittest.TestCase):
             ('[ml, "deep learning", \'nlp\']', ["concepts", "deep learning", "ml", "nlp"]),
             ("ml, nlp", ["concepts", "ml", "nlp"]),
             ("[]", ["concepts"]),
+            ("[[NLP]], [[Deep Learning]]", ["[[Deep Learning]]", "[[NLP]]", "concepts"]),
         ):
             with self.subTest(value=value):
                 (self.tmp / "concepts" / "attention.md").write_text(

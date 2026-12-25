@@ -411,7 +411,8 @@ def parse_wiki(root: Path) -> dict:
         if rel.parent != Path("."):
             tag_set.add(str(rel.parent))
         fm_tags = frontmatter.get("tags", "")
-        if fm_tags.startswith("[") and fm_tags.endswith("]"):  # YAML list: [a, "b c"]
+        # YAML list: [a, "b c"], not wikilinks: [[a]], [[b c]]
+        if fm_tags.startswith("[") and fm_tags.endswith("]") and not fm_tags.startswith("[["):
             fm_tags = ",".join(t.strip().strip("\"'") for t in fm_tags[1:-1].split(","))
         if fm_tags:
             tag_set.update(t.strip() for t in fm_tags.split(",") if t.strip())

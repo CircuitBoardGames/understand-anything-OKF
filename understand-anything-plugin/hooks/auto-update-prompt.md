@@ -24,6 +24,8 @@ Incrementally update the knowledge graph after a commit. Do not ask the user for
    ```
 
    The helper is authoritative for `git diff --name-status -z`, renames, spaces, POSIX normalization, the current scan/ignore rules, structural fingerprints, generated artifacts, and selective import-map refresh. Do not recreate or post-filter its decisions.
+
+   If the helper, or the finalizer below, says that another incremental update is running, report that and **STOP**. Do not delete `run.lock`: the lock of an interrupted run expires by itself.
 6. Read `$UA_DIR/intermediate/incremental-plan.json`.
 
    | Action | Required behavior |

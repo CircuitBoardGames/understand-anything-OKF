@@ -1663,6 +1663,22 @@ describe('finalize killed before meta.json is saved', { timeout: 60_000 }, () =>
     expect(read('meta.json').gitCommitHash).toBe(baseCommit);
   });
 
+  it('keeps a full graph of HEAD whose run stopped before meta.json', () => {
+    const { root, baseCommit } = setupRepository({ 'src/a.ts': source('a', 1) });
+    writeProjectFile(root, '.ua/tracked-generated.json', '{}\n');
+    const head = commit(root, 'generated output', { forcePaths: ['.ua/tracked-generated.json'] });
+    expect(prepare(root, baseCommit).plan.action).toBe('SKIP'); // preserves the base graph
+    const graphPath = join(root, '.ua', 'knowledge-graph.json');
+    const full = JSON.parse(readFileSync(graphPath, 'utf-8'));
+    full.project.gitCommitHash = head;
+    full.nodes[0].summary = 'of the full run';
+    writeFileSync(graphPath, JSON.stringify(full), 'utf-8');
+
+    expect(prepare(root, baseCommit).plan.action).toBe('SKIP');
+    run(process.execPath, [finalizeScript, root], root);
+    expect(JSON.parse(readFileSync(graphPath, 'utf-8'))).toEqual(full);
+  });
+
   it('stops when the preserved base graph is lost and the saved graph is of another commit', () => {
     const { root, baseCommit } = setupInterruptedRun(['fingerprints.json', 'meta.json']);
     git(root, ['reset', '--hard', baseCommit]);
@@ -1774,6 +1790,14 @@ describe('two updates on one checkout', { timeout: 60_000 }, () => {
     expect(existsSync(lockPath)).toBe(false);
   });
 
+  it.skipIf(process.platform === 'win32')('leaves a lock that another run has taken over', async () => {
+    const { root, lockPath } = setupPlannedUpdate();
+    const outlived = await startHeldFinalize(root);
+    writeFileSync(lockPath, 'of the next run', 'utf-8');
+    expect(await outlived.release()).toBe(0);
+    expect(readFileSync(lockPath, 'utf-8')).toBe('of the next run');
+  });
+
   // No process here has this pid, which says nothing about another namespace.
   const endedPid = spawnSync(process.execPath, ['--version']).pid;
 
@@ -1781,7 +1805,8 @@ describe('two updates on one checkout', { timeout: 60_000 }, () => {
     ['whose pid another process has now', { pid: process.pid }],
     ['of another pid namespace or host', { pid: endedPid, pidSpace: 'elsewhere' }],
     ['that was never filled in', null],
-  ])('refuses for a recent lock %s, and takes an old one over', (_name, holder) => {
+    ['whose time a clock jump left in the future', { pid: process.pid }, 11],
+  ])('refuses for a recent lock %s, and takes one far off over', (_name, holder, minutes = -11) => {
     const { root, lockPath, commitOf } = setupPlannedUpdate();
     // The pid space of this process is the one the scripts write.
     writeFileSync(lockPath, holder ? JSON.stringify({ pidSpace: pidSpace(), ...holder }) : '', 'utf-8');
@@ -1790,8 +1815,8 @@ describe('two updates on one checkout', { timeout: 60_000 }, () => {
     expect(refused.stderr).toContain('Another incremental update');
     expect(existsSync(lockPath)).toBe(true);
 
-    const old = new Date(Date.now() - 11 * 60_000);
-    utimesSync(lockPath, old, old);
+    const farOff = new Date(Date.now() + minutes * 60_000);
+    utimesSync(lockPath, farOff, farOff);
     run(process.execPath, [finalizeScript, root], root);
     expect(commitOf('meta.json')).toBe(git(root, ['rev-parse', 'HEAD']));
   });

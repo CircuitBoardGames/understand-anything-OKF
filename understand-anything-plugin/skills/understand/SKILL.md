@@ -228,6 +228,8 @@ Determine whether to run a full analysis or incremental update.
    | `ARCHITECTURE_UPDATE` | Skip Phase 0.5 and Phase 1; continue with incremental analysis, then rerun Phase 4 and Phase 5. |
    | `FULL_UPDATE` | Switch to the existing full pipeline beginning at Phase 0.5. Do not patch fingerprints or metadata from the incremental helper. |
 
+   If either script says that another incremental update is running, report that and **STOP**. Do not delete `run.lock`: the lock of an interrupted run expires by itself.
+
    `filesToReanalyze` contains only current, non-ignored files with structural changes. Deletions, newly ignored files, cosmetic changes, and generated artifacts are never passed to file-analyzer.
 
 8. **Collect project context for subagent injection:**
