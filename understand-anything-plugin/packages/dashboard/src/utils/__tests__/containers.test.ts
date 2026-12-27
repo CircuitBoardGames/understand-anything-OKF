@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deriveContainers } from "../containers";
+import { deriveContainers, getContainerBasis } from "../containers";
 import type { GraphNode, GraphEdge } from "@understand-anything/core/types";
 
 function node(id: string, filePath?: string, type: GraphNode["type"] = "file"): GraphNode {
@@ -163,6 +163,37 @@ describe("deriveContainers — container labels", () => {
     ]);
     const c = containers.find((x) => x.nodeIds.includes("n0"))!;
     expect(c.name).toBe("Billing");
+  });
+
+  it("matches legacy labels on the file basis and carries their description", () => {
+    const otherNodes = [
+      ...Array.from({ length: 7 }, (_, index) => node(`doc${index}`, `docs/${index}.md`, "document")),
+      node("config", "config.json", "config"),
+      node("service", "service.yaml", "service"),
+      node("symbol", "services/n0.go", "function"),
+      node("outside", "other.go"),
+    ];
+    const basis = getContainerBasis([...nodes, ...otherNodes], edges, [...nodes, ...otherNodes.slice(0, -1)].map(item => item.id));
+    expect(basis.nodes).toEqual(nodes);
+    const { containers, ungrouped } = deriveContainers(
+      [...nodes, ...otherNodes], edges,
+      [{ name: "Billing", description: "Calculates invoices and payments.", nodeIds: [...idsOf(0), ...otherNodes.map(item => item.id)] }],
+      "Cluster", basis,
+    );
+    expect(containers.find(container => container.nodeIds.includes("n0"))).toMatchObject({
+      name: "Billing", description: "Calculates invoices and payments.",
+      nodeIds: [...idsOf(0), "symbol"],
+    });
+    expect(ungrouped).toEqual(otherNodes.filter(item => item.type !== "function").map(item => item.id));
+  });
+
+  it("matches a legacy ten-member label to its three-file box", () => {
+    const files = nodes.slice(0, 3);
+    const { containers } = deriveContainers(files, edges, [{
+      name: "Billing", nodeIds: [...files.map(file => file.id), ...Array.from({ length: 7 }, (_, index) => `document:${index}`)],
+    }]);
+    expect(containers).toHaveLength(1);
+    expect(containers[0].name).toBe("Billing");
   });
 
   it("keeps the fallback name when overlap is too low", () => {

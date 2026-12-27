@@ -81,6 +81,7 @@ export interface GraphEdge {
 // the name survives small changes in the derived grouping.
 export interface ContainerLabel {
   name: string;
+  description?: string;
   nodeIds: string[];
 }
 

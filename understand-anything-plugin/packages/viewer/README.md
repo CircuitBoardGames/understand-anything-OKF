@@ -20,7 +20,9 @@ Everything is served read-only from local disk, bound to `127.0.0.1`, and gated 
 
 ```bash
 pnpm --filter understand-anything-viewer pack:release
-gh release upload <tag> understand-anything-plugin/packages/viewer/understand-anything-viewer-*.tgz
+pnpm --filter @understand-anything/dashboard test:viewer "$PWD/understand-anything-plugin/packages/viewer"
 ```
 
-The pack step builds the dashboard and embeds its compiled `dist/` into the package, producing a fully self-contained, zero-dependency tarball.
+The `prepack` lifecycle builds core and the current dashboard before every `npm pack`, then embeds the compiled dashboard and viewer server dependency into a self-contained tarball. The browser check extracts and runs that tarball, verifies container names and descriptions, and expands a named container. Set `PLAYWRIGHT_BROWSER_CHANNEL=chrome` to use an installed Chrome.
+
+CI runs this packaging and browser check on Ubuntu and Windows and uploads the verified Linux tarball as the `understand-anything-viewer` artifact. Attach the verified tarball to a release using the asset name `understand-anything-viewer.tgz`, which `/understand-dashboard` downloads for the installed plugin version.

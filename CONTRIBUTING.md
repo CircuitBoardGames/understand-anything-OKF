@@ -129,8 +129,8 @@ expects the command to reject its input. These tests retain real Git repositorie
 subprocesses, durable writes, and publication assertions.
 
 CI runs one job on Ubuntu and one on Windows, without test shards. Each job
-builds skill and viewer, runs core tests, runs the complete root suite once
-(including viewer tests), and runs browser navigation and Python tests. Ubuntu
+builds skill and packs viewer, runs core tests, runs the complete root suite once
+(including viewer tests), and runs browser navigation, packed-viewer and Python tests. Ubuntu
 also runs lint. Each root test step has 10 minutes and each job has 20 minutes.
 CI saves the JSON test results as `skill-test-results-<platform>` artifacts for
 seven days.
@@ -148,9 +148,12 @@ same Node version, worker count, and compile-cache state, recording Vitest JSON
 reports and Actions job timings separately. A local test speedup does not
 establish an end-to-end CI speedup.
 The dependency installation runs the root `prepare` script to build core once.
-CI builds viewer with `--reuse-core`, which verifies the existing core source and
-output fingerprints before building the dashboard. Missing or stale core output
-fails immediately. The default viewer build also builds core.
+Viewer packaging runs `prepack` to build core and the current dashboard before
+embedding them in the tarball. CI extracts that tarball and checks container
+names, descriptions and expansion in Chrome on both platforms, then uploads
+the verified Linux tarball. For local builds, `build --reuse-core` verifies the
+existing core source and output fingerprints before building the dashboard;
+missing or stale core output fails immediately.
 Browser validation uses Playwright's `chrome` channel and the real Google Chrome
 installation supplied by the GitHub Ubuntu and Windows runner images. It records
 the browser version and runs all navigation assertions without a browser download.

@@ -57,8 +57,8 @@ jobs:
       - name: Build skill
         run: pnpm --filter @understand-anything/skill build
 
-      - name: Build viewer
-        run: pnpm --filter understand-anything-viewer build --reuse-core
+      - name: Pack viewer
+        run: pnpm --filter understand-anything-viewer pack:release --pack-destination "${{ github.workspace }}/.private/validation"
 
       - name: Test core
         run: pnpm --filter @understand-anything/core test
@@ -88,3 +88,22 @@ jobs:
 
       - name: Test Python skill helpers
         run: python -m unittest tests.skill.understand.test_merge_batch_graphs tests.skill.understand.test_merge_subdomain_graphs tests.skill.understand.test_csharp_namespace_graph tests.skill.knowledge.test_parse_knowledge_base -v
+
+      - name: Test packed viewer in Chrome
+        timeout-minutes: 5
+        env:
+          PLAYWRIGHT_BROWSER_CHANNEL: chrome
+          TMPDIR: ${{ github.workspace }}/.ci
+          TMP: ${{ github.workspace }}/.ci
+          TEMP: ${{ github.workspace }}/.ci
+        run: pnpm --filter @understand-anything/dashboard test:viewer
+
+      - name: Upload verified viewer
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: understand-anything-viewer
+          path: .private/validation/understand-anything-viewer-*.tgz
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error

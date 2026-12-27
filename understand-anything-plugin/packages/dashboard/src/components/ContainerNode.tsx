@@ -6,6 +6,7 @@ import { getLayerColor } from "./LayerLegend";
 export interface ContainerNodeData extends Record<string, unknown> {
   containerId: string;
   name: string;
+  description?: string;
   childCount: number;
   strategy: "folder" | "community";
   colorIndex: number;
@@ -42,6 +43,8 @@ function ContainerNodeComponent({ data, width, height }: NodeProps<ContainerFlow
       role="button"
       tabIndex={0}
       aria-expanded={data.isExpanded}
+      title={data.description}
+      aria-description={data.description}
       aria-label={`${labelText} container, ${data.childCount} item${data.childCount !== 1 ? "s" : ""}, ${data.isExpanded ? "expanded" : "collapsed"}`}
       className="rounded-xl cursor-pointer transition-all focus:outline-none focus:ring-2 focus:ring-[rgba(212,165,116,0.6)]"
       style={{

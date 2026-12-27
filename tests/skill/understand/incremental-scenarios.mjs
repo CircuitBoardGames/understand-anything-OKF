@@ -2541,6 +2541,7 @@ export const finalizationTests = () => describe('finalize-incremental.mjs', () =
         name: 'API',
         description: 'API files',
         nodeIds: ['file:src/api/a.ts', 'file:missing.ts'],
+        containerLabels: [{ name: 'API requests', description: 'Handles incoming API requests.', nodeIds: ['file:src/api/a.ts', 'file:missing.ts'] }],
       },
       {
         id: 'layer:ui',
@@ -2581,6 +2582,9 @@ export const finalizationTests = () => describe('finalize-incremental.mjs', () =
     const graph = JSON.parse(readFileSync(join(root, '.ua', 'knowledge-graph.json'), 'utf-8'));
     expect(graph.project.gitCommitHash).toBe(headCommit);
     expect(graph.layers.find(layer => layer.id === 'layer:api').nodeIds).toContain(newNode.id);
+    expect(graph.layers.find(layer => layer.id === 'layer:api').containerLabels).toEqual([
+      { name: 'API requests', description: 'Handles incoming API requests.', nodeIds: ['file:src/api/a.ts'] },
+    ]);
     expect(graph.layers.flatMap(layer => layer.nodeIds)).not.toContain('file:missing.ts');
     expect(graph.tour[0].title).toBe('Overview');
     expect(graph.tour[0].description).toBe('Read the project');

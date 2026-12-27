@@ -452,6 +452,7 @@ export const GraphEdgeSchema = z.object({
 
 export const ContainerLabelSchema = z.object({
   name: z.string().min(1),
+  description: z.string().optional(),
   nodeIds: z.array(z.string()),
 });
 
@@ -724,7 +725,7 @@ export function validateGraph(data: unknown): ValidationResult {
           ...(result.data.containerLabels && {
             containerLabels: result.data.containerLabels
               .map((l, labelIndex) => ({
-                name: l.name,
+                ...l,
                 nodeIds: filterReferences(l.nodeIds, `layers[${i}].containerLabels[${labelIndex}].nodeIds`),
               }))
               .filter((l) => l.nodeIds.length > 0),
