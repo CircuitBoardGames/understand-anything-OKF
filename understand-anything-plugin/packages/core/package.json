@@ -13,6 +13,10 @@
       "types": "./dist/graph-index.d.ts",
       "default": "./dist/graph-index.js"
     },
+    "./containers": {
+      "types": "./dist/containers.d.ts",
+      "default": "./dist/containers.js"
+    },
     "./search": {
       "types": "./dist/search.d.ts",
       "default": "./dist/search.js"
@@ -50,6 +54,9 @@
     "@understand-anything/tree-sitter-dart-wasm": "workspace:*",
     "@understand-anything/tree-sitter-swift-wasm": "workspace:*",
     "graphql": "^16.12.0",
+    "graphology": "^0.25.4",
+    "graphology-communities-louvain": "^2.0.1",
+    "graphology-types": "^0.24.8",
     "ignore": "^7.0.5",
     "jsonc-parser": "^3.3.1",
     "json5": "^2.2.3",

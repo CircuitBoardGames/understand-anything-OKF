@@ -501,14 +501,14 @@ describe("permissive validation", () => {
   it("keeps container labels and filters dangling nodeIds from them", () => {
     const graph = structuredClone(validGraph);
     (graph.layers[0] as any).containerLabels = [
-      { name: "Billing", nodeIds: ["node-1", "non-existent-node"] },
+      { name: "Billing", description: "Calculates invoices.", nodeIds: ["node-1", "non-existent-node"] },
       { name: "Gone", nodeIds: ["non-existent-node"] },
     ];
 
     const result = validateGraph(graph);
     expect(result.success).toBe(true);
     expect(result.data!.layers[0].containerLabels).toEqual([
-      { name: "Billing", nodeIds: ["node-1"] },
+      { name: "Billing", description: "Calculates invoices.", nodeIds: ["node-1"] },
     ]);
   });
 

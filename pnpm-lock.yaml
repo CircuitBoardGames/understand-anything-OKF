@@ -81,6 +81,15 @@ importers:
       '@vue/compiler-sfc':
         specifier: ^3.5.48
         version: 3.5.48
+      graphology:
+        specifier: ^0.25.4
+        version: 0.25.4(graphology-types@0.24.8)
+      graphology-communities-louvain:
+        specifier: ^2.0.1
+        version: 2.0.2(graphology-types@0.24.8)
+      graphology-types:
+        specifier: ^0.24.8
+        version: 0.24.8
       graphql:
         specifier: ^16.12.0
         version: 16.15.0
@@ -181,15 +190,6 @@ importers:
       elkjs:
         specifier: ^0.9.3
         version: 0.9.3
-      graphology:
-        specifier: ^0.25.4
-        version: 0.25.4(graphology-types@0.24.8)
-      graphology-communities-louvain:
-        specifier: ^2.0.1
-        version: 2.0.2(graphology-types@0.24.8)
-      graphology-types:
-        specifier: ^0.24.8
-        version: 0.24.8
       hast-util-to-jsx-runtime:
         specifier: ^2.3.6
         version: 2.3.6
