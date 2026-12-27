@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:navigation": "node scripts/test-navigation.mjs"
+    "test:navigation": "node scripts/test-navigation.mjs",
+    "test:viewer": "node scripts/test-viewer.mjs"
   },
   "dependencies": {
     "@dagrejs/dagre": "^2.0.4",
