@@ -52,6 +52,8 @@ describe('understand-publish', () => {
     ['ssh://git:SECRET@example.com:22/a/b.git', 'ssh://example.com:22/a/b.git'],
     ['SECRET@example.com:a/b.git', 'example.com:a/b.git'],
     ['https://user:SEC/RET@example.com/a/b.git', null],
+    ['https://SEC/RET@example.com/a/b.git', null],
+    ['https://SEC#RET@example.com/a/b.git', null],
     ['git@example.com:a/b.git', 'git@example.com:a/b.git'],
     ['https://example.com/a/b.git', 'https://example.com/a/b.git'],
   ])('uploads the origin %s without its credentials', async (origin, expected) => {

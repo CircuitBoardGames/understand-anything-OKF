@@ -130,6 +130,8 @@ function git(dir, ...a) {
 function originUrl(dir) {
   const raw = git(dir, "remote", "get-url", "origin");
   if (!raw?.includes("://")) return raw?.replace(/^(?!git@)[^/]*@/, "") ?? null; // scp form or a path
+  // An "@" after the host: what stands before it may be a password with an unescaped "/", "?" or "#".
+  if (/:\/\/[^/?#]*[/?#].*@/.test(raw)) return null;
   try {
     const url = new URL(raw);
     url.username = url.password = url.search = url.hash = "";

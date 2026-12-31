@@ -122,11 +122,11 @@ include the dashboard build packaged with that release.
    : "${PLUGIN_ROOT:?Run step 3 first so PLUGIN_ROOT is set}"
    : "${PROJECT_DIR:?Run step 1 first so PROJECT_DIR is set}"
    VIEWER_URL="https://github.com/KnowifyLab/Understand-Anything/releases/download/v2.10.6/understand-anything-viewer.tgz"
-   npx --yes "$VIEWER_URL" "$PROJECT_DIR"
+   npx --yes --allow-remote=root "$VIEWER_URL" "$PROJECT_DIR"
    ```
    Run this in the background. It prints the same `🔑  Dashboard URL` line as the dev server:
    - If the line appears, **skip steps 5-6** and continue at step 7.
-   - If the process exits without printing it (no network, or the release is gone), fall back to steps 5-6.
+   - If the process exits without printing it (no network, the release is gone, or npm refuses the URL: npm 12 needs the `--allow-remote=root` above), fall back to steps 5-6.
 
 5. Fallback: install dependencies and build if needed:
    ```bash

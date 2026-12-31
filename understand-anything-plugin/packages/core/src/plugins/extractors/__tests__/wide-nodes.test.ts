@@ -17,7 +17,8 @@ describe("a file whose tree has one very wide node", () => {
   };
 
   // Three doublings: linear work grows 8x, quadratic 64x. One run of the large size
-  // is enough to fail, so a regression does not take minutes to report.
+  // is enough to fail, so a regression does not take minutes to report. "f();" is a
+  // control: its tree was walked in linear time before too.
   it.each(["require(\n", "f();\n"])("is analyzed in linear time (%j)", (unit) => {
     const small = ms(unit, 2_000, 3);
     expect(ms(unit, 16_000, 1)).toBeLessThan(24 * Math.max(small, 5));
