@@ -117,17 +117,16 @@ include the dashboard build packaged with that release.
    DASHBOARD_DIR="$PLUGIN_ROOT/packages/dashboard"
    ```
 
-4. **Fast path — try the prebuilt viewer first (no install, no build).** Each release ships a self-contained viewer tarball; run it pinned to the installed plugin version:
+4. **Fast path — try the prebuilt viewer first (no install, no build).** A release ships a self-contained viewer tarball. This fork can stand between two releases, so the version is the newest one it contains (`viewer_release` in the fork's `.upstream-provenance.json`), not the plugin's own:
    ```bash
    : "${PLUGIN_ROOT:?Run step 3 first so PLUGIN_ROOT is set}"
    : "${PROJECT_DIR:?Run step 1 first so PROJECT_DIR is set}"
-   PLUGIN_VERSION=$(node -p "require('$PLUGIN_ROOT/package.json').version")
-   VIEWER_URL="https://github.com/KnowifyLab/Understand-Anything/releases/download/v${PLUGIN_VERSION}/understand-anything-viewer.tgz"
+   VIEWER_URL="https://github.com/KnowifyLab/Understand-Anything/releases/download/v2.10.6/understand-anything-viewer.tgz"
    npx --yes "$VIEWER_URL" "$PROJECT_DIR"
    ```
    Run this in the background. It prints the same `🔑  Dashboard URL` line as the dev server:
    - If the line appears, **skip steps 5-6** and continue at step 7.
-   - If the process exits without printing it (no release asset for this version, or no network), fall back to steps 5-6.
+   - If the process exits without printing it (no network, or the release is gone), fall back to steps 5-6.
 
 5. Fallback: install dependencies and build if needed:
    ```bash

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Uploads a project's knowledge graph to Understand Anything Cloud.
-// Only the graph files in .understand-anything/ (or .ua/) are sent; source code never is.
+// The graph files in .understand-anything/ (or .ua/), the commit, the branch and the origin URL without its
+// credentials are sent; source code never is.
 // Zero dependencies; Node.js >= 18.
 
 import { execFileSync } from "node:child_process";
@@ -125,6 +126,19 @@ function git(dir, ...a) {
   }
 }
 
+/** The origin without what can hold a credential: user info, query and fragment. */
+function originUrl(dir) {
+  const raw = git(dir, "remote", "get-url", "origin");
+  if (!raw?.includes("://")) return raw?.replace(/^(?!git@)[^/]*@/, "") ?? null; // scp form or a path
+  try {
+    const url = new URL(raw);
+    url.username = url.password = url.search = url.hash = "";
+    return url.href;
+  } catch {
+    return null; // It cannot be told apart from a credential, so it is not sent.
+  }
+}
+
 function slugify(s) {
   return (
     String(s)
@@ -218,7 +232,7 @@ Environment: UA_CLOUD_TOKEN (API token, e.g. in CI), UA_CLOUD_URL (self-hosted s
   const payload = {
     name: args.opts.name || files["knowledge-graph.json"]?.project?.name || project,
     visibility,
-    repoUrl: git(projectDir, "remote", "get-url", "origin"),
+    repoUrl: originUrl(projectDir),
     commit: process.env.GITHUB_SHA || git(projectDir, "rev-parse", "HEAD"),
     branch: process.env.GITHUB_REF_NAME || git(projectDir, "rev-parse", "--abbrev-ref", "HEAD"),
     source: args.opts.source || (process.env.GITHUB_ACTIONS ? "github-action" : "cli"),

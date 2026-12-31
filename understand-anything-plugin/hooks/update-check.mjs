@@ -94,15 +94,6 @@ function writeCache(cache) {
 
 const fresh = (cache) => typeof cache.checkedAt === 'number' && Date.now() - cache.checkedAt < DAY_MS;
 
-/** Printable, single-line, bounded text from a release field. */
-function clean(text, max) {
-  const s = Array.from(String(text ?? ''), (ch) => {
-    const c = ch.codePointAt(0);
-    return c < 0x20 || (c >= 0x7f && c < 0xa0) ? ' ' : ch;
-  }).join('').replace(/\s+/g, ' ').trim();
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
-}
-
 async function refresh(timeoutMs) {
   let latest;
   try {
@@ -114,12 +105,7 @@ async function refresh(timeoutMs) {
     const release = await res.json();
     const version = String(release.tag_name ?? '').replace(/^v/, '');
     if (parse(version)) {
-      latest = {
-        version,
-        // Release names read "v2.10.0 — Headline"; keep the headline.
-        title: clean(String(release.name ?? '').replace(/^v?\d+\.\d+\.\d+\s*[—–:-]?\s*/, ''), 120),
-        url: /^https:\/\/github\.com\//.test(release.html_url ?? '') ? release.html_url : `https://github.com/${REPO}/releases/latest`,
-      };
+      latest = { version };
     }
   } catch {
     // Offline, rate-limited or timed out: keep what we knew and try again tomorrow.
@@ -157,8 +143,10 @@ function updateHint() {
 function notice(cache, current) {
   const latest = cache.latest;
   if (!current || !latest || !newer(latest.version, current)) return null;
-  const headline = latest.title ? `: ${latest.title}` : '';
-  return `Understand Anything ${latest.version} is available (installed: ${current})${headline}. ${updateHint()} Release notes: ${latest.url}`;
+  // The line goes into an agent's answer, so nothing the release author can word freely is in it:
+  // no title, and a link built here from the parsed version.
+  const version = parse(latest.version).join('.');
+  return `Understand Anything ${version} is available (installed: ${current}). ${updateHint()} Release notes: https://github.com/${REPO}/releases/tag/v${version}`;
 }
 
 function refreshInBackground() {

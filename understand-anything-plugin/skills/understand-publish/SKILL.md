@@ -2,6 +2,7 @@
 name: understand-publish
 description: Publish the project's knowledge graph to Understand Anything Cloud to share it with a team or publicly
 argument-hint: "[--public | --private] [--workspace <id>] [--project <id>]"
+disable-model-invocation: true
 ---
 
 # /understand-publish
