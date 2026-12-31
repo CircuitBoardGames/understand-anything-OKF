@@ -5,6 +5,15 @@ import { terminateProcessTree } from './process-tree.mjs';
 const { port, state } = workerData;
 const serializeError = error => ({ ...error, name: error.name, message: error.message, stack: error.stack });
 
+// SIGKILL is only sent when kill() returns, and 'close' waits for the child, not for what the child started. So wait
+// until the whole group is gone, or a caller that looks at once still finds a grandchild and its port.
+async function groupGone(pid) {
+  if (process.platform === 'win32') return;
+  for (const end = Date.now() + 5000; Date.now() < end; await new Promise(done => setTimeout(done, 5))) {
+    try { process.kill(-pid, 0); } catch { return; }
+  }
+}
+
 function run(command, args, options) {
   const { timeout, maxBuffer = 1024 * 1024, input, encoding, ...spawnOptions } = options;
   if (!(maxBuffer > 0)) throw new RangeError('maxBuffer must be positive');
@@ -39,8 +48,9 @@ function run(command, args, options) {
     const stdout = capture(child.stdout);
     const stderr = capture(child.stderr);
     child.once('error', error => { failure ??= error; });
-    child.once('close', (status, signal) => {
+    child.once('close', async (status, signal) => {
       clearTimeout(timer);
+      if (failure && child.pid) await groupGone(child.pid);
       resolve({
         pid: child.pid, status, signal,
         stdout: stdout && Buffer.concat(stdout), stderr: stderr && Buffer.concat(stderr),
