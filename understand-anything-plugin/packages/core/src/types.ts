@@ -81,6 +81,7 @@ export interface GraphEdge {
 // the name survives small changes in the derived grouping.
 export interface ContainerLabel {
   name: string;
+  description?: string;
   nodeIds: string[];
 }
 
@@ -136,6 +137,28 @@ export interface ProjectMeta {
 }
 
 // Root KnowledgeGraph
+export interface AnalysisFailure {
+  stage: "file-analysis" | "structure" | "call-graph" | "architecture" | "tour" | "review";
+  filePath?: string;
+  message: string;
+}
+
+export interface AnalysisReport {
+  version: 1;
+  runId: string;
+  status: "complete" | "partial";
+  expectedFiles: string[];
+  completedFiles: string[];
+  failures: AnalysisFailure[];
+  recovery?: Array<{
+    filePath: string;
+    sourceCommit: string;
+    dependentFiles?: string[];
+    nodes: Array<Pick<GraphNode, "id" | "type" | "name" | "filePath" | "lineRange">>;
+    edges: Array<Pick<GraphEdge, "source" | "target" | "type">>;
+  }>;
+}
+
 export interface KnowledgeGraph {
   version: string;
   kind?: "codebase" | "knowledge" | "design";
@@ -144,6 +167,7 @@ export interface KnowledgeGraph {
   edges: GraphEdge[];
   layers: Layer[];
   tour: TourStep[];
+  analysis?: AnalysisReport;
 }
 
 // Theme configuration (for dashboard customization)
@@ -176,7 +200,7 @@ export interface SectionInfo {
 
 export interface DefinitionInfo {
   name: string;
-  /** Parser-reported definition kind. Known values: "table", "view", "index", "message", "enum", "type", "input", "interface", "union", "scalar", "variable", "output", "resource", "data", "section", "target", "stage" */
+  /** Parser-reported definition kind. Known values: "table", "view", "index", "procedure", "function", "trigger", "message", "enum", "type", "input", "interface", "union", "scalar", "variable", "output", "resource", "data", "section", "target", "stage" */
   kind: string;
   lineRange: [number, number];
   fields: string[];
@@ -213,6 +237,17 @@ export interface ReferenceResolution {
   line?: number;
 }
 
+export interface TypedParameter {
+  name: string;
+  type: string;
+}
+
+export interface TypedField {
+  name: string;
+  type: string;
+  isStatic?: boolean;
+}
+
 // Plugin interfaces
 export interface StructuralAnalysis {
   functions: Array<{
@@ -223,10 +258,40 @@ export interface StructuralAnalysis {
     /** Declaring type/scope; empty means free function, null means unresolved.
      * Omitted by extractors that only represent methods in classes[].methods. */
     owner?: string | null;
+    typedParams?: TypedParameter[];
+    localNames?: string[];
+    isStatic?: boolean;
+    kind?: "method" | "constructor";
   }>;
-  classes: Array<{ name: string; lineRange: [number, number]; methods: string[]; properties: string[] }>;
-  imports: Array<{ source: string; specifiers: string[]; lineNumber: number }>;
+  classes: Array<{
+    name: string;
+    lineRange: [number, number];
+    methods: string[];
+    properties: string[];
+    kind?: "class" | "interface" | "struct" | "record" | "enum" | "delegate";
+    isPartial?: boolean;
+    typeParameters?: string[];
+    namespace?: string;
+    fullName?: string;
+    baseTypes?: string[];
+    primaryConstructorParams?: TypedParameter[];
+    fields?: TypedField[];
+  }>;
+  imports: Array<{
+    source: string;
+    specifiers: string[];
+    lineNumber: number;
+    kind?: "namespace" | "alias" | "static";
+    isRequire?: boolean;
+    isDynamic?: boolean;
+    isInclude?: boolean;
+    alias?: string;
+    isGlobal?: boolean;
+    namespace?: string;
+    scopeRange?: [number, number];
+  }>;
   exports: Array<{ name: string; lineNumber: number; isDefault?: boolean }>;
+  typeReferences?: Array<{ name: string; text?: string; namespace: string; scope: string; lineNumber: number; arity?: number; isAttribute?: boolean; isStaticReceiver?: boolean }>;
   // Non-code structural data (all optional for backward compat)
   sections?: SectionInfo[];
   definitions?: DefinitionInfo[];
@@ -250,6 +315,7 @@ export interface CallGraphEntry {
 
 export interface AnalyzerPlugin {
   name: string;
+  supportsFile?: (filePath: string) => boolean;
   languages: string[];
   analyzeFile(filePath: string, content: string): StructuralAnalysis;
   resolveImports?(filePath: string, content: string): ImportResolution[];

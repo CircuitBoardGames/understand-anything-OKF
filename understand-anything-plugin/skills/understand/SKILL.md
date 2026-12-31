@@ -10,6 +10,14 @@ Analyze the current codebase and produce a `knowledge-graph.json` file in the pr
 
 ## Options
 
+For focused questions about an existing published graph, read
+`$PLUGIN_ROOT/skills/graph-retrieval.md` after resolving `PLUGIN_ROOT` in Phase 0.
+Run `node "$PLUGIN_ROOT/scripts/query-graph.mjs" --project "$PROJECT_ROOT" --
+"<question>"` to retrieve ranked context from the published baseline, and repeat
+after successful publication for questions about the new graph. Carry its
+freshness and completeness warnings into answers. The analysis pipeline below
+continues to use its complete scan, batches, validation, and publication inputs.
+
 - `$ARGUMENTS` may contain:
   - `--full` — Force a full rebuild, ignoring any existing graph
   - `--auto-update` — Enable automatic graph updates on commit (writes `autoUpdate: true` to `$UA_DIR/config.json`)
@@ -50,28 +58,8 @@ Determine whether to run a full analysis or incremental update.
      - Verify the resolved path exists and is a directory (run `test -d <path>`). If it does not exist or is not a directory, report an error to the user and **STOP**.
      - Set `PROJECT_ROOT` to the resolved absolute path.
    - If no directory path argument is found, set `PROJECT_ROOT` to the current working directory.
-   - **Worktree redirect.** If `PROJECT_ROOT` is inside a git worktree (not the main checkout), redirect output to the main repository root. Worktrees managed by Claude Code are ephemeral — the data directory (`.ua/`, or legacy `.understand-anything/`) written there is destroyed when the session ends, taking the knowledge graph with it (issue #133). Detect a worktree by comparing `git rev-parse --git-dir` against `git rev-parse --git-common-dir`; in a normal checkout or submodule they resolve to the same path, in a worktree they differ and the parent of `--git-common-dir` is the main repo root.
-
-     ```bash
-     COMMON_DIR=$(git -C "$PROJECT_ROOT" rev-parse --git-common-dir 2>/dev/null)
-     GIT_DIR=$(git -C "$PROJECT_ROOT" rev-parse --git-dir 2>/dev/null)
-     if [ -n "$COMMON_DIR" ] && [ -n "$GIT_DIR" ]; then
-       COMMON_ABS=$(cd "$PROJECT_ROOT" && cd "$COMMON_DIR" 2>/dev/null && pwd -P)
-       GIT_ABS=$(cd "$PROJECT_ROOT" && cd "$GIT_DIR" 2>/dev/null && pwd -P)
-       if [ -n "$COMMON_ABS" ] && [ "$COMMON_ABS" != "$GIT_ABS" ]; then
-         MAIN_ROOT=$(dirname "$COMMON_ABS")
-         if [ -d "$MAIN_ROOT" ] && [ "${UNDERSTAND_NO_WORKTREE_REDIRECT:-0}" != "1" ]; then
-           echo "[understand] Detected git worktree at $PROJECT_ROOT"
-           echo "[understand] Redirecting output to main repo root: $MAIN_ROOT"
-           echo "[understand] (Set UNDERSTAND_NO_WORKTREE_REDIRECT=1 to keep PROJECT_ROOT as the worktree.)"
-           PROJECT_ROOT="$MAIN_ROOT"
-         fi
-       fi
-     fi
-     ```
-
-     Set `UNDERSTAND_NO_WORKTREE_REDIRECT=1` if you intentionally want a per-worktree graph (rare — most users want the redirect).
-1.5. **Ensure the plugin is built.** Later phases invoke Node scripts that import `@understand-anything/core`. On a fresh install `packages/core/dist/` does not exist yet — build once.
+   - **Preserve the requested source.** Keep `PROJECT_ROOT` at the requested worktree or subdirectory throughout scanning, analysis, Git metadata reads, and publication. Branch-only files and local edits belong to that source. Do not replace it with the main checkout. After successful publication, the worktree preservation helper exports artifacts into a separate durable archive under Git's common directory without changing the main checkout's graph.
+1.5. **Verify the compiled plugin.** Later phases invoke Node scripts that import `@understand-anything/core`. Verify that the installed source, compiled output, and required APIs belong to the same successful build before starting analysis.
 
    **Important:** do **not** assume the plugin root is simply two directories above the skill path string. In many installations `~/.agents/skills/understand` is a symlink into the real plugin checkout. Prefer runtime-provided plugin roots first (for Claude), then fall back to universal symlinks, skill symlink resolution, and common clone-based install paths.
 
@@ -119,12 +107,10 @@ Determine whether to run a full analysis or incremental update.
      exit 1
    fi
 
-   if [ ! -f "$PLUGIN_ROOT/packages/core/dist/index.js" ]; then
-     cd "$PLUGIN_ROOT" && (pnpm install --frozen-lockfile 2>/dev/null || pnpm install) && pnpm --filter @understand-anything/core build
-   fi
+   node "$PLUGIN_ROOT/scripts/check-core-build.mjs"
    ```
 
-   If `pnpm` is missing, report to the user: "Install Node.js ≥ 22 and pnpm ≥ 10, then re-run `/understand`."
+   A failed check stops analysis before any baseline is changed. Follow the diagnostic to rebuild the installed plugin's core, then require this check to succeed before restarting. If dependencies are missing, install the plugin's locked dependencies first. Do not accept the mere presence of `dist/index.js`, a previous successful invocation, or a matching package version as build evidence. A current build does not need recompilation. Node.js ≥ 22 and pnpm ≥ 10 are required for installation and rebuilding.
 
 1.7. **Resolve the data directory `$UA_DIR`.** All Understand-Anything artifacts live in the project's data directory. Resolve it once, now that `$PROJECT_ROOT` is known, and reuse `$UA_DIR` for every read and write in later phases:
    ```bash
@@ -132,9 +118,11 @@ Determine whether to run a full analysis or incremental update.
    ```
    This keeps the legacy `.understand-anything/` directory when it already exists (existing projects keep working with no migration) and uses the new `.ua/` otherwise. Because each phase may run in a fresh shell, treat `$UA_DIR` — like `$PROJECT_ROOT` — as a value you carry forward and substitute; re-resolve it with the line above if a later command block needs it in a new shell.
 
+1.8. Run `node "<SKILL_DIR>/recover-publication.mjs" "$PROJECT_ROOT"` before reading the published baseline. This restores all three artifacts if a previous publication was interrupted. A non-zero exit stops this invocation.
+
 2. Get the current git commit hash:
    ```bash
-   git rev-parse HEAD
+   git -C "$PROJECT_ROOT" rev-parse HEAD
    ```
 3. Create the intermediate and temp output directories:
    ```bash
@@ -175,6 +163,8 @@ Determine whether to run a full analysis or incremental update.
     - These patterns take highest priority — they are applied on top of default patterns and `.understandignore` rules. Use `!` prefix to force-include files that would otherwise be excluded.
     - Incremental preparation re-scans the current inventory, so newly supplied exclusions take effect immediately and remove any previously analyzed files they now cover.
 
+ 3.8. **Analysis configuration:** Write `$UA_DIR/intermediate/analysis-config.json` before preparation or batching. Record the effective `outputLanguage`, `exclude` patterns, `review` setting, full/incremental mode, and any model or analysis options actually supplied to file analyzers. Use resolved values, not placeholders. Keep the same configuration throughout this run. The helpers bind resumable batches to this configuration, current source, scan metadata, prompt/helper versions, and compiled core. Changing any of those inputs invalidates completed work for reuse.
+
 4. **Check for subdomain knowledge graphs to merge:**
    List all `*knowledge-graph*.json` files in `$UA_DIR/` **excluding** `knowledge-graph.json` itself (e.g. `frontend-knowledge-graph.json`, `backend-knowledge-graph.json`). If any subdomain graphs exist, run the merge script bundled with this skill (located next to this SKILL.md file — use the skill directory path, not the project root):
    ```bash
@@ -184,13 +174,16 @@ Determine whether to run a full analysis or incremental update.
 
 5. Check if `$UA_DIR/knowledge-graph.json` exists. If it does, read it.
 6. Check if `$UA_DIR/meta.json` exists. If it does, read its `gitCommitHash` and store it as `$LAST_COMMIT_HASH`.
+   Read `analysisPolicy` from `$UA_DIR/fingerprints.json` when it exists. A missing policy or a value other than `raw-bytes-v3` requires a full rebuild, including when HEAD is unchanged.
 7. **Decision logic:**
 
    | Condition | Action |
    |---|---|
    | `--full` flag in `$ARGUMENTS` | Full analysis (all phases) |
    | No existing graph or meta | Full analysis (all phases) |
+   | Fingerprint `analysisPolicy` is missing or differs from `raw-bytes-v3` | Full analysis (all phases), rebuilding the semantic baseline before any incremental update or review |
    | Existing graph + explicit `--exclude` | Run deterministic incremental preparation even when the commit hash is unchanged, so the new inventory rules take effect immediately |
+   | Existing graph with `analysis.status: partial` | Run deterministic incremental preparation even when HEAD is unchanged. Retry pending files and phases; honor `rerunReview` as an explicit review request. |
    | `--review` flag + existing graph + unchanged commit hash | Skip to Phase 6 (review-only — reuse existing assembled graph) |
    | Existing graph + unchanged commit hash | Ask the user: "The graph is up to date at this commit. Would you like to: **(a)** run a full rebuild (`--full`), **(b)** run the LLM graph reviewer (`--review`), or **(c)** do nothing?" Then follow their choice. If they pick (c), STOP. |
    | Existing graph + changed files | Run deterministic incremental preparation below |
@@ -201,7 +194,8 @@ Determine whether to run a full analysis or incremental update.
    ```bash
    node "<SKILL_DIR>/prepare-incremental.mjs" \
      "$PROJECT_ROOT" \
-     "$LAST_COMMIT_HASH"
+     "$LAST_COMMIT_HASH" \
+     --analysis-config "$UA_DIR/intermediate/analysis-config.json"
    ```
 
    With explicit exclusions:
@@ -209,7 +203,8 @@ Determine whether to run a full analysis or incremental update.
    node "<SKILL_DIR>/prepare-incremental.mjs" \
      "$PROJECT_ROOT" \
      "$LAST_COMMIT_HASH" \
-     --exclude "$EXCLUDE_PATTERNS"
+     --exclude "$EXCLUDE_PATTERNS" \
+     --analysis-config "$UA_DIR/intermediate/analysis-config.json"
    ```
 
    The helper uses parameterized `git diff --name-status -z`, performs a fresh deterministic scan with the current `.understandignore` / `--exclude` rules, compares structural fingerprints, selectively refreshes imports, and atomically writes:
@@ -217,20 +212,24 @@ Determine whether to run a full analysis or incremental update.
    - `$UA_DIR/intermediate/scan-result.json`
    - `$UA_DIR/intermediate/changed-files.json`
    - `$UA_DIR/intermediate/batch-existing.json` for partial/architecture updates
-   - `$UA_DIR/intermediate/incremental-symbol-baseline.json`, the previous node inventory for reanalyzed files, bound to the base/head commits
+   - `$UA_DIR/intermediate/incremental-symbol-baseline.json`, the previous node inventory for reanalyzed files and the previous edges into them from other files, bound to the base/head commits
 
    Read `incremental-plan.json` and store its `action`, `filesToReanalyze`, `deletedFiles`, `rerunArchitecture`, and `rerunTour` values. Follow this gate:
 
    | Prepared action | Next step |
    |---|---|
-   | `SKIP` | Run `node "<SKILL_DIR>/finalize-incremental.mjs" "$PROJECT_ROOT"`. It updates graph metadata, scan, fingerprints, and meta for cosmetic or irrelevant changes, but intentionally advances nothing for generated-artifact-only commits. Without `--review`, report zero LLM tokens spent and **STOP**. With explicit `--review`, copy `$UA_DIR/knowledge-graph.json` to `$UA_DIR/intermediate/assembled-graph.json` and jump to the `--review` graph-reviewer path in Phase 6 instead of stopping. |
+   | `SKIP` | Run `node "<SKILL_DIR>/finalize-incremental.mjs" "$PROJECT_ROOT"`. It updates graph metadata, scan, fingerprints, and meta only when analyzed content is unchanged, and intentionally advances nothing for generated-artifact-only commits. Without `--review`, report zero LLM tokens spent and **STOP**. With explicit `--review`, copy `$UA_DIR/knowledge-graph.json` to `$UA_DIR/intermediate/assembled-graph.json` and jump to the `--review` graph-reviewer path in Phase 6 instead of stopping. |
    | `PARTIAL_UPDATE` | Skip Phase 0.5 and Phase 1; continue with the incremental Phase 1.5/2 path. |
    | `ARCHITECTURE_UPDATE` | Skip Phase 0.5 and Phase 1; continue with incremental analysis, then rerun Phase 4 and Phase 5. |
    | `FULL_UPDATE` | Switch to the existing full pipeline beginning at Phase 0.5. Do not patch fingerprints or metadata from the incremental helper. |
 
-   If either script says that another incremental update is running, report that and **STOP**. Do not delete `run.lock`: the lock of an interrupted run expires by itself.
+   If any of these scripts says that another incremental update is running, report that and **STOP**. Do not delete `run.lock`: the lock of an interrupted run expires by itself.
 
-   `filesToReanalyze` contains only current, non-ignored files with structural changes. Deletions, newly ignored files, cosmetic changes, and generated artifacts are never passed to file-analyzer.
+   `filesToReanalyze` contains current, non-ignored files with content or structural changes. Implementation, comment, and formatting changes require analysis because signatures do not prove semantic equivalence. Deletions, newly ignored files, and generated artifacts are never passed to file-analyzer.
+
+   Treat `rerunReview === true` as a review request for all subsequent `--review` branches. Honor `rerunArchitecture` and `rerunTour` separately when recovering a failed phase.
+
+   **Resume gate:** Set `analysis-config.json.mode` to the final selected `full` or `incremental` mode before batching; a `FULL_UPDATE` transition requires the full value. Run `node "<SKILL_DIR>/analysis-status.mjs" "$PROJECT_ROOT"` and read its JSON `{status, mode, runId, pending, completed}`. A non-zero exit stops this invocation without discarding checkpoints. For `status: active` and `mode: full`, retain the existing `scan-result.json`, including its narrative, and jump to Phase 1.5; do not rerun the project-scanner agent. `--full` selects the complete inventory and still resumes valid same-input checkpoints. For active incremental work, continue with the prepared incremental plan. `pending: []` means only that batches are complete; merge, review, and publication checks must still run. `absent` and `published` statuses follow the selected pipeline normally. Never delete active intermediate artifacts to conceal an identity mismatch.
 
 8. **Collect project context for subagent injection:**
    - Read `README.md` (or `README.rst`, `readme.md`) from `$PROJECT_ROOT` if it exists. Store as `$README_CONTENT` (first 3000 characters).
@@ -264,20 +263,34 @@ Report: `[Phase 1.5/7] Computing semantic batches...`
 
 For a full analysis, run the bundled batching script:
 ```bash
-node "<SKILL_DIR>/compute-batches.mjs" "$PROJECT_ROOT"
+node "<SKILL_DIR>/compute-batches.mjs" "$PROJECT_ROOT" \
+  --analysis-config="$UA_DIR/intermediate/analysis-config.json"
 ```
 
-For `PARTIAL_UPDATE` or `ARCHITECTURE_UPDATE`, inspect `filesToReanalyze` from the prepared plan:
+For `PARTIAL_UPDATE` or `ARCHITECTURE_UPDATE`, inspect `filesToAnalyze` from the prepared plan. This dispatch list excludes this run's prepared parser failures; `filesToReanalyze` remains the full coverage and symbol-validation inventory. Read `preparedFailures` and include them in the run summary. Do not dispatch those failed files or emit their nodes; a new preparation retries their parser against the current source.
+
+Recovery also schedules source files whose semantic edges previously targeted a failed file. Analyze those sources against the recovered targets and regenerate their current relationships. Pending symbols and their source revisions survive in `analysis.recovery`; they are validation evidence only and must never be copied into the result as current nodes.
 
 - If it is empty, skip batching and file-analyzer entirely. `batch-existing.json` already contains the deletion/ignore cleanup baseline; continue to the merge step in Phase 2. This is the zero-token deletion path.
-- Otherwise run batching against the helper-produced file, which contains only structurally changed current files:
+- Otherwise run batching against the helper-produced file, which contains only changed current files:
 
   ```bash
   node "<SKILL_DIR>/compute-batches.mjs" "$PROJECT_ROOT" \
-    --changed-files="$UA_DIR/intermediate/changed-files.json"
+    --changed-files="$UA_DIR/intermediate/changed-files.json" \
+    --analysis-config="$UA_DIR/intermediate/analysis-config.json"
   ```
 
 Both forms read the freshly reconciled `$UA_DIR/intermediate/scan-result.json` and write `$UA_DIR/intermediate/batches.json`.
+
+Prepare structural evidence for every selected batch before dispatching file analyzers:
+
+```bash
+node "<SKILL_DIR>/prepare-structure.mjs" "$PROJECT_ROOT"
+```
+
+The helper uses a bounded pool of reusable workers and the shared content/version cache. It writes `structure-<batchIndex>.json` and `analysis-schedule.json` under `intermediate/`. Read the schedule and dispatch in its order, which places batches with larger measured input payloads first. Keep at most five file-analyzer tasks active and respect the host's model concurrency and token limits. A non-zero helper exit stops this phase. Preserve and report per-file extraction outcomes in the prepared evidence.
+
+For full and incremental resumptions, `analysis-schedule.json.batches` contains only pending batches; `completedBatches` contains verified completion receipts. Dispatch only the pending schedule, preserving original batch indices and all accepted output parts. Do not erase intermediate files or rerun completed batches. Input or receipt validation failures stop the run; never infer completion from a filename alone. The published graph, fingerprints, and metadata remain unchanged until all required receipts and publication checks succeed.
 
 Capture stderr. Append any line starting with `Warning:` to `$PHASE_WARNINGS` for the final report.
 
@@ -293,7 +306,7 @@ Read `references/phase-2-full.md` (beside this file) and run it in full.
 
 ### Incremental update path
 
-For `PARTIAL_UPDATE` and `ARCHITECTURE_UPDATE`, read `references/phase-2-incremental.md` (beside this file) and run it in full. It holds the symbol-preservation check and its one targeted repair. It reuses the full path's file-analyzer prompt template and its per-`batchIndex` output naming (the merge script drops files named any other way), so read those two parts of `references/phase-2-full.md` too.
+For `PARTIAL_UPDATE` and `ARCHITECTURE_UPDATE`, read `references/phase-2-incremental.md` (beside this file) and run it in full. It holds the symbol-preservation check and its one targeted repair. It reuses three parts of `references/phase-2-full.md`, so read those too: the file-analyzer prompt template with its incremental completion line, the per-`batchIndex` output naming, and the failure records under "Bounded retries and partial results".
 
 ---
 
@@ -310,6 +323,7 @@ Pass these parameters in the dispatch prompt:
 > Review the assembled graph at `$UA_DIR/intermediate/assembled-graph.json`.
 > Project root: `$PROJECT_ROOT`
 > Batch files are at: `$UA_DIR/intermediate/batch-*.json`
+> Analysis failures: `$UA_DIR/intermediate/analysis-failures.json`, generated by `validate-full-analysis.mjs`. Its `runId` must match `analysis-run.json`. Read `failedFiles`, `completedFiles`, and `failures` before proposing changes. Never recreate a failed file or its declarations; every source-backed node requires a `filePath` from `completedFiles`.
 > Write review output to: `$UA_DIR/intermediate/assemble-review.json`
 >
 > **Merge script report:**
@@ -322,7 +336,7 @@ Pass these parameters in the dispatch prompt:
 > $IMPORT_MAP
 > ```
 
-After the subagent completes, read `$UA_DIR/intermediate/assemble-review.json` and add any notes to `$PHASE_WARNINGS`.
+After a successful dispatch, read `$UA_DIR/intermediate/assemble-review.json` and add its notes to `$PHASE_WARNINGS`. Retry a failed dispatch once. If both attempts fail, record the actual error using `record-phase-failure.mjs <projectRoot> review "<actual failure reason>"`, keep the deterministic merged candidate, and continue to Phase 4 without reading a missing review file.
 
 ---
 
@@ -364,7 +378,7 @@ After the applicable Phase 4/5 work is complete, finalize either incremental act
 node "<SKILL_DIR>/finalize-incremental.mjs" "$PROJECT_ROOT"
 ```
 
-This helper validates/deduplicates nodes and edges, reconciles layers/tour, and independently reruns the shared symbol validator on the exact graph to be saved. It then atomically saves the graph, patches only changed fingerprints while preserving all others (a store that an interrupted run left for another commit is dropped), removes deleted fingerprints, and only then advances `meta.json`. A cached successful merge report cannot bypass the save check. If symbol loss is first detected here, use the same one-retry procedure (`references/phase-2-incremental.md`), rerun merge and any required architecture/tour phases, then finalize again; if the retry was already used or remains unresolved, **STOP** with the old graph and baselines intact.
+This helper validates/deduplicates nodes and edges, reconciles layers/tour, and independently reruns the shared symbol validator on the exact graph to be saved. It publishes the graph, successful fingerprints, and metadata through a journaled transaction; a fingerprint store of another commit is dropped. Readers reject an incomplete transaction; the next invocation restores the previous artifact set before selecting a baseline. A cached successful merge report cannot bypass the save check. If symbol loss is first detected here, use the same one-retry procedure (`references/phase-2-incremental.md`), rerun merge and any required architecture/tour phases, then finalize again; if the retry was already used or remains unresolved, **STOP** with the old graph and baselines intact.
 
 **Lesson publication.** `$UA_DIR/code-lessons.json` is only ever written after the graph/tour it describes is saved, and only from lessons staged by the current invocation:
 
@@ -374,14 +388,14 @@ This helper validates/deduplicates nodes and edges, reconciles layers/tour, and 
 - If this run never attempted lessons — review-only `--review` reruns that skip Phase 5 and scratch cleanup, for example — leave `$UA_DIR/code-lessons.json` untouched, even when a staged document left behind by an earlier interrupted run is present; abandoned staged lessons must not be published beside a saved tour.
 - `PARTIAL_UPDATE` never attempts lessons (it keeps the existing file untouched — see the Code Lessons section above), so with no staged document the served sidecar stays as-is.
 
-- Without `--review`, report the incremental summary and **STOP**. Do not run Phase 6 or the full-save Phase 7; this is what prevents the ordinary local update from paying for whole-graph review.
-- With `--review`, copy the newly saved `$UA_DIR/knowledge-graph.json` to `$UA_DIR/intermediate/assembled-graph.json`, then continue to the full graph-reviewer path in Phase 6. Do not run the inline default reviewer. Lessons were already published by the save gate above (or handled per its rules), so Phase 7's lesson publication is a **no-op** on this path.
+- Without `--review` and with `rerunReview !== true`, run `node "$PLUGIN_ROOT/scripts/preserve-worktree-artifacts.mjs" "$PROJECT_ROOT"`, report its archive path when present together with the incremental summary, and **STOP**. An archive failure leaves the published graph intact and must be reported before ending the session. Do not run Phase 6 or the full-save Phase 7; this is what prevents the ordinary local update from paying for whole-graph review.
+- With `--review` or `rerunReview === true`, copy the newly saved `$UA_DIR/knowledge-graph.json` to `$UA_DIR/intermediate/assembled-graph.json`, then continue to the full graph-reviewer path in Phase 6. Preserve its `analysis` report verbatim; the finalizer clears a pending review failure after successful review. Do not run the inline default reviewer. Lessons were already published by the save gate above (or handled per its rules), so Phase 7's lesson publication is a **no-op** on this path.
 
 ---
 
 ## Phase 6 — REVIEW
 
-Runs after a full analysis, for the review-only path from Phase 0, and after the incremental save gate only with `--review`. Read `references/phase-6-review.md` (beside this file) and run it in full: it holds the default inline validation and the `--review` graph-reviewer path.
+Runs after a full analysis, for the review-only path from Phase 0, and after the incremental save gate only with `--review` or `rerunReview === true`. Read `references/phase-6-review.md` (beside this file) and run it in full: it holds the deterministic validation (`validate-review.mjs`) and the `--review` graph-reviewer path.
 
 ---
 
@@ -418,8 +432,11 @@ It refuses to write into a non-empty directory that is not already a bundle (no 
 
 - If any subagent dispatch fails, retry **once** with the same prompt plus additional context about the failure.
 - Track all warnings and errors from each phase in a `$PHASE_WARNINGS` list. When using `--review`, pass this list to the graph-reviewer in Phase 6. On the default path, include accumulated warnings in the Phase 7 final report.
-- If it fails a second time, skip that phase and continue with partial results.
-- ALWAYS save partial results — a partial graph is better than no graph.
+- After the second failed file-analysis attempt, record failures using the Phase 2 protocol and continue with successful files. Each invocation has at most one automatic retry per failed dispatch.
+- After an architecture, tour, or optional LLM review dispatch fails twice during a full run, execute `node "<SKILL_DIR>/record-phase-failure.mjs" "$PROJECT_ROOT" <architecture|tour|review> "<actual failure reason>"`. For incremental architecture/tour failures use `record-incremental-failure.mjs` with the same arguments. Use empty arrays for failed layers/tour; do not reuse stale output. Continue to deterministic validation and publication. When the tour fails, skip lessons and remove the previously served lessons only after successful graph publication.
+- For a failed review of an already published graph, run `node "<SKILL_DIR>/finalize-review.mjs" "$PROJECT_ROOT" --failure "<actual failure reason>"`. This preserves the published graph content and records the review failure; do not publish the failed review candidate.
+- A partial graph is publishable only when every expected file is accounted for and at least one file completed. Finalizers persist `analysis.status`, coverage, failed files, stages and reasons in the graph; fingerprints cover completed files only. Report the saved status and counts, then launch the Dashboard. A subsequent `/understand` retries pending work even at unchanged HEAD.
+- Wrong project roots, unreadable source snapshots, changed source inventories/commits, mismatched run receipts, invalid graph data, and missing unaccounted inputs stop publication immediately. Preserve intermediate files and keep the published graph unchanged.
 - Report any skipped phases or errors in the final summary so the user knows what happened.
 - NEVER silently drop errors. Every failure must be visible in the final report.
 
@@ -438,8 +455,8 @@ It refuses to write into a non-empty directory that is not already a bundle (no 
 | `config` | Configuration file (YAML, JSON, TOML, env) | `config:<relative-path>` |
 | `document` | Documentation file (Markdown, RST, TXT) | `document:<relative-path>` |
 | `service` | Deployable service definition (Dockerfile, K8s) | `service:<relative-path>` |
-| `table` | Database table or migration | `table:<relative-path>:<table-name>` |
-| `endpoint` | API endpoint or route definition | `endpoint:<relative-path>:<endpoint-name>` |
+| `table` | SQL file; named tables are children | Whole file: `table:<relative-path>`; child: `table:<relative-path>:<table-name>` |
+| `endpoint` | API specification file; named endpoints are children | Whole file: `endpoint:<relative-path>`; child: `endpoint:<relative-path>:<endpoint-name>` |
 | `pipeline` | CI/CD pipeline configuration | `pipeline:<relative-path>` |
 | `schema` | Schema definition (GraphQL, Protobuf, Prisma) | `schema:<relative-path>` |
 | `resource` | Infrastructure resource (Terraform, CloudFormation) | `resource:<relative-path>` |

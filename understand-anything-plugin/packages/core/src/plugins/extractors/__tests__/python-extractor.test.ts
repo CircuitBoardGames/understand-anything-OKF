@@ -283,6 +283,52 @@ class MyClass:
   // ---- Imports ----
 
   describe("extractStructure - imports", () => {
+    it("extracts lazy imports at every nesting level in source order", () => {
+      const { tree, parser, root } = parse(`import os
+if TYPE_CHECKING:
+    from package import typing_support as support
+def outer():
+    import package.lazy as lazy
+    def inner():
+        from .nested import value
+    try:
+        from package.fast import run
+    except ImportError:
+        from package.slow import run
+    with context():
+        import package.contextual
+    for item in items:
+        import package.loop
+class Client:
+    import package.class_scope
+    async def load(self):
+        from ..shared import model
+        return model
+text = "import imaginary"
+# from imaginary import missing
+`);
+      expect(root.hasError).toBe(false);
+      const result = extractor.extractStructure(root);
+
+      expect(result.imports).toEqual([
+        { source: "os", specifiers: ["os"], lineNumber: 1 },
+        { source: "package", specifiers: ["typing_support"], lineNumber: 3 },
+        { source: "package.lazy", specifiers: ["lazy"], lineNumber: 5 },
+        { source: ".nested", specifiers: ["value"], lineNumber: 7 },
+        { source: "package.fast", specifiers: ["run"], lineNumber: 9 },
+        { source: "package.slow", specifiers: ["run"], lineNumber: 11 },
+        { source: "package.contextual", specifiers: ["package.contextual"], lineNumber: 13 },
+        { source: "package.loop", specifiers: ["package.loop"], lineNumber: 15 },
+        { source: "package.class_scope", specifiers: ["package.class_scope"], lineNumber: 17 },
+        { source: "..shared", specifiers: ["model"], lineNumber: 19 },
+      ]);
+      expect(result.functions.map(fn => fn.name)).toEqual(["outer"]);
+      expect(result.exports.map(entry => entry.name)).toEqual(["outer", "Client"]);
+
+      tree.delete();
+      parser.delete();
+    });
+
     it("extracts simple import statements", () => {
       const { tree, parser, root } = parse(`
 import os
@@ -554,15 +600,18 @@ def main():
       parser.delete();
     });
 
-    it("ignores top-level calls (no caller)", () => {
+    it("attributes top-level calls to the synthetic <file> caller", () => {
       const { tree, parser, root } = parse(`
 print("hello")
 main()
 `);
       const result = extractor.extractCallGraph(root);
 
-      // Top-level calls have no enclosing function, so they are skipped
-      expect(result).toHaveLength(0);
+      // Top-level calls have no enclosing function, so they are attributed
+      // to the file node via the synthetic "<file>" caller.
+      expect(result).toHaveLength(2);
+      expect(result.every((e) => e.caller === "<file>")).toBe(true);
+      expect(result.map((e) => e.callee)).toEqual(["print", "main"]);
 
       tree.delete();
       parser.delete();
@@ -657,5 +706,39 @@ def utility_func(*args, **kwargs) -> None:
       tree.delete();
       parser.delete();
     });
+  });
+});
+
+describe("PythonExtractor - file-scope calls", () => {
+  const extractor = new PythonExtractor();
+  const calls = (code: string) => {
+    const { tree, parser, root } = parse(code);
+    const result = extractor.extractCallGraph(root);
+    tree.delete();
+    parser.delete();
+    return result;
+  };
+
+  it("attributes a top-level main() call to <file>", () => {
+    const result = calls(`def main():\n    pass\n\nmain()\n`);
+    expect(result).toContainEqual({ caller: "<file>", callee: "main", lineNumber: 4 });
+  });
+
+  it("captures calls under an if __name__ == '__main__' guard", () => {
+    const result = calls(`def run():\n    pass\n\nif __name__ == "__main__":\n    app.run(debug=True)\n    run()\n`);
+    expect(result).toContainEqual({ caller: "<file>", callee: "app.run", lineNumber: 5 });
+    expect(result).toContainEqual({ caller: "<file>", callee: "run", lineNumber: 6 });
+  });
+
+  it("captures module-level app.use style wiring", () => {
+    const result = calls(`app = Flask(__name__)\napp.register_blueprint(bp)\n`);
+    expect(result).toContainEqual({ caller: "<file>", callee: "Flask", lineNumber: 1 });
+    expect(result).toContainEqual({ caller: "<file>", callee: "app.register_blueprint", lineNumber: 2 });
+  });
+
+  it("emits no <file> entries when all calls are inside functions", () => {
+    const result = calls(`def a():\n    b()\n\ndef b():\n    print("x")\n`);
+    expect(result.length).toBeGreaterThan(0);
+    expect(result.some((e) => e.caller === "<file>")).toBe(false);
   });
 });

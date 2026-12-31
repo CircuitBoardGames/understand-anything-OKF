@@ -1,5 +1,6 @@
 /// <reference types="vitest" />
 import { defineConfig, type UserConfig } from "vite";
+import { testTimeouts } from "../../vitest.shared";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
@@ -292,6 +293,11 @@ export function createDashboardDataMiddleware(
       return;
     }
 
+    if (findGraphFile("publication.json")) {
+      sendJson(res, 503, { error: "Analysis publication is incomplete; run /understand to recover the previous baseline" });
+      return;
+    }
+
     void readGraphFreshness()
       .then((result) => sendJson(res, result.statusCode, result.payload))
       .catch(() => {
@@ -328,6 +334,11 @@ export function createDataEndpointsMiddleware(
     // Requests without a matching ?token= get a 403.
     if (url.searchParams.get("token") !== accessToken) {
       sendJson(res, 403, { error: "Forbidden: missing or invalid token" });
+      return;
+    }
+
+    if (findGraphFile("publication.json")) {
+      sendJson(res, 503, { error: "Analysis publication is incomplete; run /understand to recover the previous baseline" });
       return;
     }
 
@@ -451,7 +462,7 @@ export function createDataEndpointsMiddleware(
 }
 
 type DashboardViteConfig = UserConfig & {
-  test: {
+  test: typeof testTimeouts & {
     environment: "node";
     include: string[];
   };
@@ -459,6 +470,7 @@ type DashboardViteConfig = UserConfig & {
 
 const config: DashboardViteConfig = {
   test: {
+    ...testTimeouts,
     environment: "node",
     include: ["src/**/__tests__/**/*.test.ts"],
   },

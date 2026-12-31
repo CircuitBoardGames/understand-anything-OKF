@@ -42,7 +42,7 @@ Pass these parameters in the dispatch prompt:
 > [list of ALL edges — include all edge types for complete graph topology analysis]
 > ```
 
-After the subagent completes, normalize the tour **deterministically** — do NOT apply the normalization by hand. Hand-written conversion (`file:<relative-path>` for every raw path) disagrees with the resolver the finalizer uses at save time (a raw `README.md` reference must resolve to `document:README.md`, not become a dangling `file:README.md`), which would leave lesson `tourOrder` anchors describing a tour that was never saved. Instead run:
+After two failed dispatch attempts, record the tour failure using the full or incremental failure helper, use `tour: []`, and skip normalization and lessons. After a successful dispatch, normalize the tour **deterministically** using the bundled helper:
 
 ```bash
 node "<SKILL_DIR>/normalize-tour.mjs" "$PROJECT_ROOT"

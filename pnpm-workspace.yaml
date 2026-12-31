@@ -3,6 +3,7 @@ packages:
   - 'understand-anything-plugin'
   - 'homepage'
 allowBuilds:
+  '@tree-sitter-grammars/tree-sitter-hcl': false
   '@tree-sitter-grammars/tree-sitter-kotlin': true
   esbuild: true
   sharp: true

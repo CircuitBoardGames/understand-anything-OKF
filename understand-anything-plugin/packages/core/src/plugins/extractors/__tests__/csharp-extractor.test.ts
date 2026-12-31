@@ -35,6 +35,139 @@ describe("CSharpExtractor", () => {
     expect(extractor.languageIds).toEqual(["csharp"]);
   });
 
+  it.each([
+    ["namespace Example.Services; public class Request {}", ["Example", "Example.Services"]],
+    ["namespace Example { namespace Services { } namespace Models { class Item {} } }", ["Example", "Example.Models", "Example.Services"]],
+    ["namespace First.Empty {} namespace Second.Other {}", ["First", "First.Empty", "Second", "Second.Other"]],
+  ])("records declared namespaces independently of type declarations: %s", (source, expected) => {
+    const { tree, parser, root } = parse(source as string);
+    expect(extractor.extractStructure(root).namespaces).toEqual(expected);
+    tree.delete();
+    parser.delete();
+  });
+
+  it("extracts type positions without treating tuple names or generic parameters as types", () => {
+    const { tree, parser, root } = parse('namespace App; class Consumer<T> { (Payload Label, T Other) Run() { return default; } }');
+    const references = extractor.extractStructure(root).typeReferences!;
+    expect(references.map(reference => reference.name)).toContain("Payload");
+    expect(references.map(reference => reference.name)).not.toContain("Label");
+    expect(references.map(reference => reference.name)).not.toContain("Other");
+    expect(references.some(reference => reference.name === "T")).toBe(false);
+    tree.delete();
+    parser.delete();
+  });
+
+  it("records local bindings that shadow receiver fields", () => {
+    const { tree, parser, root } = parse('class Consumer { Service service; void Run() { var service = Other(); service.Save(); } }');
+    const result = extractor.extractStructure(root);
+    expect(result.functions.find(method => method.name === "Run")?.localNames).toContain("service");
+    tree.delete();
+    parser.delete();
+  });
+
+  describe("preprocessor declaration wrappers", () => {
+    it("discovers declarations in every top-level branch without choosing an active branch", () => {
+      const { tree, parser, root } = parse(`#if FEATURE
+namespace FeatureNamespace { public class Feature { public void Execute() {} } }
+#elif OTHER
+namespace OtherNamespace { public struct Other { public void Run() {} } }
+#else
+namespace FallbackNamespace { public record Fallback { public void Stop() {} } }
+#endif
+`);
+      const result = extractor.extractStructure(root);
+
+      expect(result.classes.map(cls => cls.name)).toEqual(["Feature", "Other", "Fallback"]);
+      expect(result.functions.map(fn => fn.name)).toEqual(["Execute", "Run", "Stop"]);
+      expect(new Set(result.classes.map(cls => cls.lineRange.join(":"))).size).toBe(3);
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("extracts a shared namespace body after the Mono.Options conditional namespace header", () => {
+      const { tree, parser, root } = parse(`#if NDESK_OPTIONS
+namespace NDesk.Options
+#else
+namespace Mono.Options
+#endif
+{
+    public class OptionSet {
+        public void Parse() {}
+    }
+}
+`);
+      const result = extractor.extractStructure(root);
+
+      // The grammar recovers this valid C# form with an ERROR at #endif.
+      // The recoverable declarations must still be discovered exactly once.
+      expect(result.classes).toMatchObject([{ name: "OptionSet", lineRange: [7, 9], methods: ["Parse"] }]);
+      expect(result.classes).toHaveLength(1);
+      expect(result.functions).toMatchObject([{ name: "Parse", lineRange: [8, 8] }]);
+      expect(result.functions).toHaveLength(1);
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("finds conditional using directives and class members without duplicating ordinary members", () => {
+      const { tree, parser, root } = parse(`#if LINQ
+using System.Linq;
+#endif
+namespace App {
+#if COLLECTIONS
+    using System.Collections.Generic;
+#endif
+    public class Service {
+#if FEATURE
+        public Service() {}
+        public void Enabled() {}
+#else
+        public void Disabled() {}
+#endif
+        public void Always() {}
+    }
+}
+`);
+      const result = extractor.extractStructure(root);
+
+      expect(result.imports.map(imp => imp.source)).toEqual(["System.Linq", "System.Collections.Generic"]);
+      expect(result.functions.map(fn => fn.name)).toEqual(["Service", "Enabled", "Disabled", "Always"]);
+      expect(result.classes).toHaveLength(1);
+      expect(result.classes[0].methods).toEqual(["Service", "Enabled", "Disabled", "Always"]);
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("keeps nested types separate from their containing type, including conditional nested types", () => {
+      const { tree, parser, root } = parse(`namespace App {
+    public class Outer {
+        public void OuterMethod() {}
+        private class Inner { public Inner() {} public void InnerMethod() {} }
+#if FEATURE
+        public struct NestedStruct { public void StructMethod() {} }
+        public record NestedRecord { public void RecordMethod() {} }
+        public interface INested { void Contract(); }
+#endif
+    }
+}
+`);
+      const result = extractor.extractStructure(root);
+
+      expect(result.classes.map(cls => cls.name).sort()).toEqual(["INested", "Inner", "NestedRecord", "NestedStruct", "Outer"]);
+      expect(result.classes.find(cls => cls.name === "Outer")?.methods).toEqual(["OuterMethod"]);
+      expect(result.classes.find(cls => cls.name === "Inner")?.methods).toEqual(["Inner", "InnerMethod"]);
+      expect(result.classes.find(cls => cls.name === "INested")?.methods).toEqual(["Contract"]);
+      expect(result.functions.map(fn => fn.name)).toEqual(["OuterMethod", "Inner", "InnerMethod", "StructMethod", "RecordMethod", "Contract"]);
+      expect(new Set(result.functions.map(fn => fn.lineRange.join(":"))).size).toBe(5);
+      expect(result.classes.find(cls => cls.name === "Inner")?.fullName).toBe("App.Outer.Inner");
+
+      tree.delete();
+      parser.delete();
+    });
+  });
+
   // ---- Methods/Constructors (mapped to functions) ----
 
   describe("extractStructure - functions (methods & constructors)", () => {
@@ -54,6 +187,7 @@ describe("CSharpExtractor", () => {
       expect(result.functions).toHaveLength(2);
 
       expect(result.functions[0].name).toBe("GetName");
+      expect(result.functions[0].kind).toBe("method");
       expect(result.functions[0].params).toEqual(["id"]);
       expect(result.functions[0].returnType).toBe("string");
 
@@ -78,6 +212,7 @@ describe("CSharpExtractor", () => {
 
       expect(result.functions).toHaveLength(1);
       expect(result.functions[0].name).toBe("Foo");
+      expect(result.functions[0].kind).toBe("constructor");
       expect(result.functions[0].params).toEqual(["name", "value"]);
       expect(result.functions[0].returnType).toBeUndefined();
 
@@ -298,6 +433,52 @@ namespace App {
 
       expect(result.imports[0].lineNumber).toBe(1);
       expect(result.imports[1].lineNumber).toBe(3);
+
+      tree.delete();
+      parser.delete();
+    });
+
+    it("preserves alias, static, global, and namespace-scoped using metadata", () => {
+      const { tree, parser, root } = parse(`global using System;
+using static System.Math;
+using Repo = App.Repositories;
+namespace App.Services {
+    using App.Repositories;
+    public class Service {}
+}
+`);
+      const result = extractor.extractStructure(root);
+
+      expect(result.imports).toEqual([
+        {
+          source: "System",
+          specifiers: ["System"],
+          lineNumber: 1,
+          kind: "namespace",
+          isGlobal: true,
+        },
+        {
+          source: "System.Math",
+          specifiers: ["Math"],
+          lineNumber: 2,
+          kind: "static",
+        },
+        {
+          source: "App.Repositories",
+          specifiers: ["Repositories"],
+          lineNumber: 3,
+          kind: "alias",
+          alias: "Repo",
+        },
+        {
+          source: "App.Repositories",
+          specifiers: ["Repositories"],
+          lineNumber: 5,
+          kind: "namespace",
+          namespace: "App.Services",
+          scopeRange: [4, 7],
+        },
+      ]);
 
       tree.delete();
       parser.delete();
@@ -587,10 +768,10 @@ namespace App.Services
 `);
       const result = extractor.extractStructure(root);
 
-      // Functions: UserService (constructor), GetUsers, Log
-      expect(result.functions).toHaveLength(3);
+      // Functions: UserService (constructor), GetUsers, Log, and interface signatures
+      expect(result.functions).toHaveLength(5);
       expect(result.functions.map((f) => f.name).sort()).toEqual(
-        ["GetUsers", "Log", "UserService"].sort(),
+        ["FindAll", "FindById", "GetUsers", "Log", "UserService"].sort(),
       );
 
       // Constructor has params but no return type
@@ -667,6 +848,36 @@ namespace App.Services
 describe("CSharpExtractor - modern type declarations", () => {
   const extractor = new CSharpExtractor();
 
+  it("discovers conditional interface signatures and nested types without mixing owners", () => {
+    const { tree, parser, root } = parse(`public interface IRoot {
+#if FIRST
+    void First();
+    string Value { get; }
+#elif SECOND
+    void Second();
+#else
+    void Third();
+#endif
+#region Nested
+    public interface INested {
+#if NESTED
+        void Child();
+#endif
+    }
+    public class Worker { public void Run() { Work(); } }
+#endregion
+}`);
+    const result = extractor.extractStructure(root);
+    expect(result.classes.find(cls => cls.name === "IRoot")?.methods).toEqual(["First", "Second", "Third"]);
+    expect(result.classes.find(cls => cls.name === "IRoot")?.properties).toEqual(["Value"]);
+    expect(result.classes.find(cls => cls.name === "INested")?.methods).toEqual(["Child"]);
+    expect(result.classes.find(cls => cls.name === "Worker")?.methods).toEqual(["Run"]);
+    expect(result.functions.map(fn => fn.name)).toEqual(["First", "Second", "Third", "Child", "Run"]);
+    expect(extractor.extractCallGraph(root)).toEqual([{ caller: "Run", callee: "Work", lineNumber: 16 }]);
+    tree.delete();
+    parser.delete();
+  });
+
   it("extracts a public struct as a class node with its methods", () => {
     const { tree, parser, root } = parse(`namespace App {
     public struct Vec {
@@ -697,6 +908,102 @@ describe("CSharpExtractor - modern type declarations", () => {
 
     expect(result.classes.some((c) => c.name === "Point")).toBe(true);
     expect(result.exports.some((e) => e.name === "Point")).toBe(true);
+
+    tree.delete();
+    parser.delete();
+  });
+
+  it("preserves namespace, declaration kind, base types, and primary constructor params", () => {
+    const { tree, parser, root } = parse(`using App.Repositories;
+namespace App.Services;
+
+public sealed class Service(IRepository repository) : BaseService, IService
+{
+}
+`);
+    const result = extractor.extractStructure(root);
+
+    const service = result.classes.find((c) => c.name === "Service");
+    expect(service).toBeDefined();
+    expect(service!.kind).toBe("class");
+    expect(service!.namespace).toBe("App.Services");
+    expect(service!.fullName).toBe("App.Services.Service");
+    expect(service!.baseTypes).toEqual(["BaseService", "IService"]);
+    expect(service!.primaryConstructorParams).toEqual([
+      { name: "repository", type: "IRepository" },
+    ]);
+
+    tree.delete();
+    parser.delete();
+  });
+
+  it("preserves block and nested namespaces", () => {
+    const { tree, parser, root } = parse(`namespace Outer {
+  namespace Inner {
+    public interface IService { }
+  }
+}
+`);
+    const result = extractor.extractStructure(root);
+
+    const service = result.classes.find((c) => c.name === "IService");
+    expect(service).toBeDefined();
+    expect(service!.namespace).toBe("Outer.Inner");
+    expect(service!.fullName).toBe("Outer.Inner.IService");
+    expect(service!.kind).toBe("interface");
+
+    tree.delete();
+    parser.delete();
+  });
+
+  it("preserves typed method parameters and typed fields", () => {
+    const { tree, parser, root } = parse(`namespace App;
+
+public class Service
+{
+    private readonly IRepository _repository;
+    private static readonly ICache Cache;
+    public void Run(IRepository repository) { }
+}
+`);
+    const result = extractor.extractStructure(root);
+
+    const service = result.classes.find((c) => c.name === "Service");
+    expect(service).toBeDefined();
+    expect(service!.fields).toEqual([
+      { name: "_repository", type: "IRepository" },
+      { name: "Cache", type: "ICache", isStatic: true },
+    ]);
+
+    const run = result.functions.find((fn) => fn.name === "Run");
+    expect(run).toBeDefined();
+    expect(run!.params).toEqual(["repository"]);
+    expect(run!.kind).toBe("method");
+    expect(run!.typedParams).toEqual([
+      { name: "repository", type: "IRepository" },
+    ]);
+
+    tree.delete();
+    parser.delete();
+  });
+
+  it("emits interface methods as function nodes", () => {
+    const { tree, parser, root } = parse(`namespace App;
+
+public interface IService
+{
+    Task RunAsync(int id);
+}
+`);
+    const result = extractor.extractStructure(root);
+
+    const service = result.classes.find((c) => c.name === "IService");
+    expect(service).toBeDefined();
+    expect(service!.methods).toEqual(["RunAsync"]);
+    const run = result.functions.find((fn) => fn.name === "RunAsync");
+    expect(run).toBeDefined();
+    expect(run!.returnType).toBe("Task");
+    expect(run!.typedParams).toEqual([{ name: "id", type: "int" }]);
 
     tree.delete();
     parser.delete();

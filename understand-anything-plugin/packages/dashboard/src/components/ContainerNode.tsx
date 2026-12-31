@@ -1,10 +1,12 @@
 import { memo } from "react";
+import { Handle, Position } from "@xyflow/react";
 import type { NodeProps, Node } from "@xyflow/react";
 import { getLayerColor } from "./LayerLegend";
 
 export interface ContainerNodeData extends Record<string, unknown> {
   containerId: string;
   name: string;
+  description?: string;
   childCount: number;
   strategy: "folder" | "community";
   colorIndex: number;
@@ -41,6 +43,8 @@ function ContainerNodeComponent({ data, width, height }: NodeProps<ContainerFlow
       role="button"
       tabIndex={0}
       aria-expanded={data.isExpanded}
+      title={data.description}
+      aria-description={data.description}
       aria-label={`${labelText} container, ${data.childCount} item${data.childCount !== 1 ? "s" : ""}, ${data.isExpanded ? "expanded" : "collapsed"}`}
       className="rounded-xl cursor-pointer transition-all focus:outline-none focus:ring-2 focus:ring-[rgba(212,165,116,0.6)]"
       style={{
@@ -58,6 +62,7 @@ function ContainerNodeComponent({ data, width, height }: NodeProps<ContainerFlow
         }
       }}
     >
+      <Handle type="target" position={Position.Top} className="!bg-text-muted !w-2 !h-2" />
       <div
         className="flex items-center justify-between font-heading"
         style={{
@@ -72,7 +77,7 @@ function ContainerNodeComponent({ data, width, height }: NodeProps<ContainerFlow
           style={{ display: "flex", alignItems: "center", gap: 6 }}
         >
           {data.isExpanded && <span style={{ fontSize: 10 }}>▾</span>}
-          {labelText}
+          <span>{labelText}</span>
           {data.searchHitCount != null && data.searchHitCount > 0 && (
             <span
               className="font-mono"
@@ -91,6 +96,7 @@ function ContainerNodeComponent({ data, width, height }: NodeProps<ContainerFlow
         </span>
         <span style={{ color: "#a39787", fontSize: 11 }}>{data.childCount}</span>
       </div>
+      <Handle type="source" position={Position.Bottom} className="!bg-text-muted !w-2 !h-2" />
     </div>
   );
 }

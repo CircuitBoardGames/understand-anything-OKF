@@ -79,6 +79,89 @@ pnpm lint
 pnpm build
 ```
 
+#### Integration test execution
+
+The root Vitest configuration runs at most four isolated workers. Incremental
+analysis scenarios are registered by module-specific test entry points from
+`tests/skill/understand/incremental-scenarios.mjs`. Each worker owns its temporary
+repositories and cleanup hooks; every scenario runs once. Keep independently
+scheduled modules separate when adding integration coverage.
+Import-resolution scenarios use the same arrangement in
+`tests/skill/understand/import-map-scenarios.mjs`, with separate entry points for
+TypeScript, workspaces, language resolution, C#/Ruby contexts, and CLI contracts.
+
+`tests/helpers/project-fixture.mjs` builds each distinct source baseline once per
+test module and copies it into a separate directory for each scenario. Copies
+have independent files, Git indexes, and metadata. Only preparation before the
+operation under test is reusable; checkpoints, input identities, mutations,
+publication, and failure recovery execute in each scenario's own project.
+
+Behavioral scenarios call the same exported operations as the CLI: incremental
+preparation, batching, structure extraction, materialization, completion, and
+publication. These operations read and write each scenario's real project files.
+CLI tests separately cover arguments, output, exit status, process isolation,
+and failures. Single-concurrency structure preparation executes in process;
+parallel preparation uses a Worker pool. Both modes produce the same persisted
+structures and schedule.
+Each Python batch merge uses one Node validation process for both validation
+phases. The process rechecks current inputs and receipts before assembly and
+validates the completed graph afterward. Failed validation stops the merge;
+the caller closes and waits for the validation process on success or failure.
+
+The scanner CLI and source-snapshot validation call the same `scanProject` function;
+in-process verification rescans the current filesystem on every call.
+Incremental preparation calls the same `extractImportMap` API as the import CLI.
+Filesystem and publication entry points load only their required core modules.
+Parser revisions retain build and grammar validation without evaluating parser
+implementations until analysis is requested. Code analysis loads extractors only
+for requested languages; Vue compilation loads only when parsing a Vue file.
+Fingerprint creation uses `scripts/lib/fingerprint-runtime.mjs` to initialize
+only the languages present in the requested paths. Non-code files retain their
+content-only fingerprints without initializing a structural parser.
+
+Publication, checkpoint, and Ruby incremental tests use
+`tests/helpers/process.mjs` to bound each synchronous child process to 30 seconds.
+A reusable worker supervises subprocesses while the test waits synchronously.
+On timeout it terminates the process group on POSIX or runs `taskkill /T /F` on
+Windows, and waits for process closure before returning an error and allowing
+fixture cleanup. Both synchronous wrappers use this path, including when a test
+expects the command to reject its input. These tests retain real Git repositories, parsers,
+subprocesses, durable writes, and publication assertions.
+
+CI runs one job on Ubuntu and one on Windows, without test shards. Each job
+builds skill and packs viewer, runs core tests, runs the complete root suite once
+(including viewer tests), and runs browser navigation, packed-viewer and Python tests. Ubuntu
+also runs lint. Each root test step has 10 minutes and each job has 20 minutes.
+CI saves the JSON test results as `skill-test-results-<platform>` artifacts for
+seven days.
+Each job uses Node's
+[module compile cache](https://nodejs.org/download/release/v22.23.3/docs/api/module.html#module-compile-cache)
+under `.private/validation/compile-cache` within that job. This cache stores
+compiled JavaScript, not test results or analysis outputs. To use the same cache
+locally, set `NODE_COMPILE_CACHE` to an absolute directory under `.private` before
+running `pnpm test`. Set `NODE_DISABLE_COMPILE_CACHE=1` for coverage collection.
+
+Keep assertions about observable product behavior, file formats, platform
+compatibility, and failure recovery. Dependency-import smoke checks and tests
+that pin prose wording do not verify those behaviors. Measure changes with the
+same Node version, worker count, and compile-cache state, recording Vitest JSON
+reports and Actions job timings separately. A local test speedup does not
+establish an end-to-end CI speedup.
+The dependency installation runs the root `prepare` script to build core once.
+Viewer packaging runs `prepack` to build core and the current dashboard before
+embedding them in the tarball. CI extracts that tarball and checks container
+names, descriptions and expansion in Chrome on both platforms, then uploads
+the verified Linux tarball. For local builds, `build --reuse-core` verifies the
+existing core source and output fingerprints before building the dashboard;
+missing or stale core output fails immediately.
+Browser validation uses Playwright's `chrome` channel and the real Google Chrome
+installation supplied by the GitHub Ubuntu and Windows runner images. It records
+the browser version and runs all navigation assertions without a browser download.
+Its temporary directory is `.ci`, keeping Chromium's Unix socket paths
+within the platform limit while keeping generated files inside the workspace.
+Set `PLAYWRIGHT_BROWSER_CHANNEL=chrome` to use an installed Chrome locally; without
+this setting, the navigation script uses Playwright's bundled Chromium.
+
 ### 4. Commit Your Changes
 
 Write clear, descriptive commit messages:
@@ -156,6 +239,8 @@ pnpm --filter @understand-anything/core test --watch
 ```
 
 Run both commands for the complete test coverage used by CI. The root Vitest config covers `tests/skill/`, plugin source, and dashboard tests; it excludes the core package. The skill package's own `test` script only prints a reminder to run `pnpm test` from the repository root.
+
+All Vitest entry points share a 30-second timeout for test cases and lifecycle hooks through `understand-anything-plugin/vitest.shared.ts`. Tests inherit these defaults; benchmark cases that need additional time declare a longer timeout explicitly.
 
 ## 📚 Code Style Guidelines
 

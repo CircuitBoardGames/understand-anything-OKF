@@ -7,6 +7,7 @@ export default tseslint.config(
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
+      '**/dist-cloud/**',
       '**/build/**',
       '**/public/**',
       '**/coverage/**',
@@ -17,6 +18,8 @@ export default tseslint.config(
       '**/.copilot-plugin/**',
       '**/.astro/**',
       '.private/**',
+      '.worktrees/**',
+      '.ci/**',
     ],
   },
   eslint.configs.recommended,

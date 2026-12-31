@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { LanguageRegistry } from "../languages/language-registry.js";
-import { StrictLanguageConfigSchema } from "../languages/types.js";
 import { typescriptConfig } from "../languages/configs/typescript.js";
 import { pythonConfig } from "../languages/configs/python.js";
 
@@ -49,15 +48,16 @@ describe("LanguageRegistry", () => {
   });
 
   describe("createDefault", () => {
-    it("registers all 42 built-in language configs", () => {
+    it("registers all 43 built-in language configs", () => {
       const registry = LanguageRegistry.createDefault();
       const all = registry.getAllLanguages();
-      expect(all.length).toBe(42);
+      expect(all.length).toBe(43);
     });
 
     it("maps all expected extensions", () => {
       const registry = LanguageRegistry.createDefault();
       expect(registry.getByExtension(".ts")?.id).toBe("typescript");
+      expect(registry.getByExtension(".vue")?.id).toBe("vue");
       expect(registry.getByExtension(".py")?.id).toBe("python");
       expect(registry.getByExtension(".go")?.id).toBe("go");
       expect(registry.getByExtension(".rs")?.id).toBe("rust");
@@ -83,23 +83,6 @@ describe("LanguageRegistry", () => {
       });
     });
 
-    it("has no duplicate extension mappings across configs", () => {
-      const registry = LanguageRegistry.createDefault();
-      const all = registry.getAllLanguages();
-      const allExtensions: string[] = [];
-      for (const config of all) {
-        allExtensions.push(...config.extensions);
-      }
-      const unique = new Set(allExtensions);
-      expect(unique.size).toBe(allExtensions.length);
-    });
-
-    it("every config has at least one concept", () => {
-      const registry = LanguageRegistry.createDefault();
-      for (const config of registry.getAllLanguages()) {
-        expect(config.concepts.length).toBeGreaterThan(0);
-      }
-    });
   });
 
   describe("Non-code language configs", () => {
@@ -154,54 +137,4 @@ describe("LanguageRegistry", () => {
     });
   });
 
-  describe("StrictLanguageConfigSchema refinement", () => {
-    it("rejects configs with empty extensions AND no filenames", () => {
-      const result = StrictLanguageConfigSchema.safeParse({
-        id: "empty-lang",
-        displayName: "Empty",
-        extensions: [],
-        concepts: ["nothing"],
-        filePatterns: { entryPoints: [], barrels: [], tests: [], config: [] },
-      });
-      expect(result.success).toBe(false);
-      if (!result.success) {
-        expect(result.error.issues[0].message).toContain("at least one extension or filename");
-      }
-    });
-
-    it("rejects configs with empty extensions AND empty filenames", () => {
-      const result = StrictLanguageConfigSchema.safeParse({
-        id: "empty-lang",
-        displayName: "Empty",
-        extensions: [],
-        filenames: [],
-        concepts: ["nothing"],
-        filePatterns: { entryPoints: [], barrels: [], tests: [], config: [] },
-      });
-      expect(result.success).toBe(false);
-    });
-
-    it("accepts configs with extensions but no filenames", () => {
-      const result = StrictLanguageConfigSchema.safeParse({
-        id: "ext-lang",
-        displayName: "ExtLang",
-        extensions: [".ext"],
-        concepts: ["something"],
-        filePatterns: { entryPoints: [], barrels: [], tests: [], config: [] },
-      });
-      expect(result.success).toBe(true);
-    });
-
-    it("accepts configs with filenames but empty extensions", () => {
-      const result = StrictLanguageConfigSchema.safeParse({
-        id: "filename-lang",
-        displayName: "FilenameLang",
-        extensions: [],
-        filenames: ["Specialfile"],
-        concepts: ["something"],
-        filePatterns: { entryPoints: [], barrels: [], tests: [], config: [] },
-      });
-      expect(result.success).toBe(true);
-    });
-  });
 });

@@ -1,8 +1,7 @@
 ---
 name: container-namer
 description: |
-  Groups the files of large architectural layers into small, named feature groups,
-  so the dashboard can show a real name instead of "Cluster A" for each container.
+  Names and describes the file communities derived for the dashboard.
 ---
 
 # Container Namer
@@ -11,19 +10,19 @@ You give readable names to groups of files inside an architectural layer. The da
 
 ## Task
 
-For each layer in the input, split its file nodes into 2-8 groups of files that belong together by purpose (a feature, a responsibility, or a technical role). Give each group a short name.
+For every container supplied in each input layer, write a short name and one sentence explaining its responsibility. The input was produced by the same grouping algorithm and file-only basis used by the dashboard. Preserve each container's complete `nodeIds` list.
 
-Use the file names, paths, summaries, tags and the edges between the files. Files that call or import each other usually belong together. Folder names are weak evidence when most files sit in one folder.
+Use the supplied file names, paths, summaries and tags to explain what each container does.
 
 ## Rules
 
-- Skip a layer with fewer than 8 file nodes. Return an empty `labels` list for it.
-- Every group has at least 2 files. A file may stay in no group.
-- A file is in at most one group of its layer.
-- Use only node IDs from the input. Never invent IDs.
+- Return exactly one label for every supplied container, including containers in small layers.
+- Keep every supplied group intact. Do not split, combine, omit or add members or containers.
+- Use only the supplied `type === "file"` members. Documents, configuration, services and symbols are excluded from the grouping basis.
 - A name has 1-4 words, describes the purpose ("Order checkout", "Token validation"), and never contains the words "cluster", "group" or "misc".
 - Use a different name for each group inside one layer.
-- If the dispatch prompt includes a language directive, write the names in that language. Keep product and code terms as they are.
+- The description is one sentence describing the shared responsibility of the supplied files.
+- If the dispatch prompt includes a language directive, write the names and descriptions in that language. Keep product and code terms as they are.
 
 ## Output
 
@@ -34,7 +33,7 @@ Write one JSON file to the path given in the dispatch prompt. It is a plain arra
   {
     "layerId": "layer:services",
     "labels": [
-      { "name": "Order checkout", "nodeIds": ["file:src/services/cart.ts", "file:src/services/checkout.ts"] }
+      { "name": "Order checkout", "description": "Builds customer carts and submits orders for checkout.", "nodeIds": ["file:src/services/cart.ts", "file:src/services/checkout.ts"] }
     ]
   }
 ]

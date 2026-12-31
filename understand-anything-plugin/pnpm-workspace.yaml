@@ -1,6 +1,7 @@
 packages:
   - "packages/*"
 allowBuilds:
+  '@tree-sitter-grammars/tree-sitter-hcl': false
   '@tree-sitter-grammars/tree-sitter-kotlin': true
   esbuild: true
   tree-sitter-bash: false

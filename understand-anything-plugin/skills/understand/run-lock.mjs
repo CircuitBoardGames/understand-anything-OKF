@@ -1,19 +1,23 @@
 /**
- * One prepare or finalize at a time in a checkout.
+ * One prepare, finalize or publication recovery at a time in a checkout.
  *
- * Both read and write intermediate/, and finalize saves the graph, the
- * fingerprints and meta.json one after the other. Two at once can leave those
- * three at different commits.
+ * They read and write intermediate/, and a finalize publishes the graph, the
+ * fingerprints and meta.json through a journal that the next run rolls back.
+ * That journal covers a killed run, not two live ones: a second run that starts
+ * inside a publication takes the journal for an interrupted one, and the three
+ * files can end up at different commits.
  *
- * The lock is a file that is removed when the process exits. A killed process
+ * The lock is a file that is removed when the holder ends. A killed process
  * leaves it behind, so a lock counts as abandoned when its process is gone, or
  * when it is older than MAX_AGE_MS. The age covers what the pid cannot tell: a
  * pid that another process has now, or one of another container or host.
  */
 
-import { mkdirSync, readFileSync, readlinkSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
+import { resolveUaDir } from '../../packages/core/dist/persistence/data-directory.js';
 
 // Far above the time one prepare or finalize takes. They run no LLM phase.
 const MAX_AGE_MS = 10 * 60_000;
@@ -45,13 +49,14 @@ function isAbandoned(lockPath) {
   }
 }
 
-/** Takes the lock until this process exits, or throws when another run has it. */
-export function acquireRunLock(intermediateDir) {
+/** Takes the lock and returns its release, or throws when another run has it. */
+function acquireRunLock(intermediateDir) {
   mkdirSync(intermediateDir, { recursive: true });
   const lockPath = join(intermediateDir, 'run.lock');
   const own = JSON.stringify({
     pid: process.pid,
     pidSpace: pidSpace(),
+    id: randomUUID(),
     startedAt: new Date().toISOString(),
   });
   const create = () => writeFileSync(lockPath, own, { encoding: 'utf-8', flag: 'wx' });
@@ -75,12 +80,30 @@ export function acquireRunLock(intermediateDir) {
       `${MAX_AGE_MS / 60_000} minutes.`,
     );
   }
-  process.once('exit', () => {
+  return () => {
     try {
       // A run that outlived MAX_AGE_MS may have lost the lock to another one.
       if (readFileSync(lockPath, 'utf-8') === own) unlinkSync(lockPath);
     } catch {
       // Already gone; nothing to release.
     }
-  });
+  };
+}
+
+/** Holds the lock of the checkout until this process exits. */
+export function holdRunLock(projectRoot) {
+  const release = acquireRunLock(join(resolveUaDir(realpathSync(projectRoot)), 'intermediate'));
+  process.once('exit', release);
+  return release;
+}
+
+/** Runs `action` while holding the lock of the checkout. */
+export async function withRunLock(projectRoot, action) {
+  const release = holdRunLock(projectRoot);
+  try {
+    return await action();
+  } finally {
+    process.removeListener('exit', release);
+    release();
+  }
 }

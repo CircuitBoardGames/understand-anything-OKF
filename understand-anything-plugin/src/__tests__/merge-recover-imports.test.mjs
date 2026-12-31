@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +29,49 @@ function findPython() {
   throw new Error("Python 3 is required to run merge-batch-graphs.py tests");
 }
 
-function runMerge() {
+function prepareRun(intermediate, files) {
+  const manifestPath = join(intermediate, 'batches.json');
+  writeFileSync(manifestPath, JSON.stringify({ totalBatches: 1, batches: [{ batchIndex: 1, files }] }));
+  writeFileSync(join(intermediate, 'analysis-run.json'), JSON.stringify({
+    runId: 'merge-test',
+    manifestDigest: createHash('sha256').update(readFileSync(manifestPath)).digest('hex'),
+  }));
+}
+
+function completeBatch(root, intermediate, expectedPaths) {
+  const scanPath = join(intermediate, 'scan-result.json');
+  const scan = JSON.parse(readFileSync(scanPath, 'utf8'));
+  const paths = [...new Set([...expectedPaths, ...Object.keys(scan.importMap), ...Object.values(scan.importMap).flat()])];
+  const files = paths.map(path => ({ path, fileCategory: path.endsWith('.json') ? 'config' : path.endsWith('.sql') ? 'data' : 'code' }));
+  const importMap = Object.fromEntries(paths.map(path => [path, scan.importMap[path] ?? []]));
+  writeFileSync(scanPath, JSON.stringify({ ...scan, files, totalFiles: files.length, importMap }));
+  prepareRun(intermediate, files);
+  const failuresPath = join(intermediate, 'file-failures.json');
+  writeFileSync(failuresPath, JSON.stringify(paths.filter(path => !expectedPaths.includes(path)).map(filePath => ({
+    filePath, stage: 'file-analysis', message: 'File analysis did not produce graph nodes',
+  }))));
+  renameSync(join(intermediate, 'batch-0.json'), join(intermediate, 'batch-1.json'));
+  const completed = spawnSync(process.execPath, [join(dirname(MERGE_SCRIPT), 'complete-batch.mjs'), root, '1', '1', failuresPath], { encoding: 'utf8' });
+  if (completed.status !== 0) throw new Error(`Batch completion failed: ${completed.stderr}`);
+}
+
+function runImportRecovery() {
+  const invocation = `import importlib.util, json, sys
+from pathlib import Path
+specification = importlib.util.spec_from_file_location("merge_graphs", sys.argv[1])
+merger = importlib.util.module_from_spec(specification)
+specification.loader.exec_module(merger)
+assembled = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+recovered, messages = merger.recover_imports_from_scan(assembled, Path(sys.argv[3]))
+print(json.dumps({"assembled": assembled, "recovered": recovered, "messages": messages}))`;
+  const result = spawnSync(PYTHON.command, [...PYTHON.args, '-c', invocation, MERGE_SCRIPT,
+    join(intermediateDir, 'batch-0.json'), join(intermediateDir, 'scan-result.json')], { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(`Import recovery failed: ${result.stderr}`);
+  return JSON.parse(result.stdout);
+}
+
+function runMerge(expectedPaths) {
+  completeBatch(projectRoot, intermediateDir, expectedPaths);
   const result = spawnSync(PYTHON.command, [...PYTHON.args, MERGE_SCRIPT, projectRoot], {
     encoding: "utf-8",
   });
@@ -102,7 +145,7 @@ describe("merge-batch-graphs.py imports recovery", () => {
       }),
     );
 
-    const { assembled, stderr } = runMerge();
+    const { assembled, stderr } = runMerge(['src/a.py', 'src/b.py', 'src/c.py', 'src/d.py']);
     const importsEdges = assembled.edges.filter((e) => e.type === "imports");
     expect(importsEdges).toHaveLength(3);
     const targets = new Set(importsEdges.map((e) => e.target));
@@ -128,7 +171,7 @@ describe("merge-batch-graphs.py imports recovery", () => {
       }),
     );
 
-    const { assembled, stderr } = runMerge();
+    const { assembled, stderr } = runMerge(['src/a.py', 'src/b.py']);
     const importsEdges = assembled.edges.filter((e) => e.type === "imports");
     expect(importsEdges).toHaveLength(1);
     expect(stderr).toContain("Recovered 0 `imports` edges");
@@ -150,7 +193,7 @@ describe("merge-batch-graphs.py imports recovery", () => {
       }),
     );
 
-    const { assembled, stderr } = runMerge();
+    const { assembled, stderr } = runMerge(['src/b.py']);
     expect(assembled.edges.filter((e) => e.type === "imports")).toHaveLength(0);
     expect(stderr).toContain("Skipped 1 importMap source files with no whole-file node");
   });
@@ -170,12 +213,12 @@ describe("merge-batch-graphs.py imports recovery", () => {
       }),
     );
 
-    const { assembled, stderr } = runMerge();
+    const { assembled, stderr } = runMerge(['src/a.py']);
     expect(assembled.edges.filter((e) => e.type === "imports")).toHaveLength(0);
     expect(stderr).toContain("Skipped 2 importMap target paths with no whole-file node");
   });
 
-  it("works when scan-result.json is missing (incremental update path)", () => {
+  it("rejects a full merge when scan-result.json is missing", () => {
     writeFileSync(
       join(intermediateDir, "batch-0.json"),
       JSON.stringify({
@@ -184,11 +227,12 @@ describe("merge-batch-graphs.py imports recovery", () => {
       }),
     );
     // No scan-result.json written.
+    prepareRun(intermediateDir, ['src/a.py', 'src/b.py'].map(path => ({ path, fileCategory: 'code' })));
 
-    const { assembled, stderr } = runMerge();
-    expect(assembled.edges.filter((e) => e.type === "imports")).toHaveLength(1);
-    expect(stderr).toContain("importMap recovery skipped");
-    expect(stderr).toContain("scan-result.json not found");
+    const result = spawnSync(PYTHON.command, [...PYTHON.args, MERGE_SCRIPT, projectRoot], { encoding: 'utf8' });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('scan-result.json');
+    expect(existsSync(join(intermediateDir, 'assembled-graph.json'))).toBe(false);
   });
 
   it("never produces self-import edges", () => {
@@ -206,8 +250,9 @@ describe("merge-batch-graphs.py imports recovery", () => {
       }),
     );
 
-    const { assembled } = runMerge();
+    const { assembled } = runImportRecovery();
     expect(assembled.edges.filter((e) => e.type === "imports")).toHaveLength(0);
+    expect(() => runMerge(['src/a.py'])).toThrow('must not contain a self-import');
   });
 
   it.each([
@@ -232,7 +277,7 @@ describe("merge-batch-graphs.py imports recovery", () => {
       }),
     );
 
-    const { assembled } = runMerge();
+    const { assembled } = runMerge(['src/source.ts', 'config/target.json']);
     expect(assembled.edges.filter((edge) => edge.type === 'imports')).toEqual([
       expect.objectContaining({
         source: `${sourceType}:src/source.ts`,
@@ -259,7 +304,7 @@ describe("merge-batch-graphs.py imports recovery", () => {
       JSON.stringify({ importMap: { 'src/source.ts': ['src/target.ts'] } }),
     );
 
-    const { assembled, stderr } = runMerge();
+    const { assembled, stderr } = runMerge(['src/source.ts', 'src/target.ts']);
     expect(assembled.edges.filter((edge) => edge.type === 'imports')).toEqual([
       expect.objectContaining({
         source: 'file:src/source.ts',
@@ -270,7 +315,7 @@ describe("merge-batch-graphs.py imports recovery", () => {
     expect(stderr).toContain('selected file:src/source.ts');
   });
 
-  it('does not use child constructs as whole-file import endpoints', () => {
+  it('rejects child constructs used to satisfy whole-file coverage', () => {
     const table = {
       ...wholeFileNode('schema', 'db/schema.sql'),
       id: 'table:db/schema.sql:users',
@@ -285,9 +330,7 @@ describe("merge-batch-graphs.py imports recovery", () => {
       JSON.stringify({ importMap: { 'src/source.ts': ['db/schema.sql'] } }),
     );
 
-    const { assembled, stderr } = runMerge();
-    expect(assembled.edges.filter((edge) => edge.type === 'imports')).toHaveLength(0);
-    expect(stderr).toContain('no whole-file node in graph');
+    expect(() => runMerge(['src/source.ts', 'db/schema.sql'])).toThrow('whole-file coverage: missing [db/schema.sql]');
   });
 });
 
@@ -310,6 +353,8 @@ describe("merge-batch-graphs.py data-dir resolution (.ua vs legacy)", () => {
         join(inter, "batch-0.json"),
         JSON.stringify({ nodes: [fileNode("src/a.py")], edges: [] }),
       );
+      writeFileSync(join(inter, 'scan-result.json'), JSON.stringify({ importMap: {} }));
+      completeBatch(root, inter, ['src/a.py']);
       const result = runIn(root);
       expect(result.status).toBe(0);
       // Output landed in .ua/, legacy dir never created.
@@ -333,6 +378,8 @@ describe("merge-batch-graphs.py data-dir resolution (.ua vs legacy)", () => {
         join(legacyInter, "batch-0.json"),
         JSON.stringify({ nodes: [fileNode("src/a.py")], edges: [] }),
       );
+      writeFileSync(join(legacyInter, 'scan-result.json'), JSON.stringify({ importMap: {} }));
+      completeBatch(root, legacyInter, ['src/a.py']);
       const result = runIn(root);
       expect(result.status).toBe(0);
       expect(existsSync(join(legacyInter, "assembled-graph.json"))).toBe(true);

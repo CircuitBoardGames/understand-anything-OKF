@@ -19,11 +19,15 @@ concurrency:
 
 jobs:
   ci:
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      NODE_COMPILE_CACHE: ${{ github.workspace }}/.private/validation/compile-cache
     steps:
       - uses: actions/checkout@v7
 
@@ -39,26 +43,67 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
+      - name: Initialize validation directory
+        run: |
+          node -e "const fs = require('node:fs'); const path = require('node:path'); const directory = path.join(process.env.GITHUB_WORKSPACE, '.private', 'validation', 'tmp'); fs.mkdirSync(directory, { recursive: true }); fs.mkdirSync(path.join(process.env.GITHUB_WORKSPACE, '.ci'), { recursive: true }); fs.appendFileSync(process.env.GITHUB_ENV, ['TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES'].map(name => name + '=' + directory).join('\n') + '\n');"
+
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Lint
+        if: runner.os == 'Linux'
         run: pnpm lint
-
-      - name: Build core
-        run: pnpm --filter @understand-anything/core build
 
       - name: Build skill
         run: pnpm --filter @understand-anything/skill build
 
-      - name: Build viewer
-        run: pnpm --filter understand-anything-viewer build
+      - name: Pack viewer
+        run: pnpm --filter understand-anything-viewer pack:release --pack-destination "${{ github.workspace }}/.private/validation"
 
       - name: Test core
         run: pnpm --filter @understand-anything/core test
 
-      - name: Test skill
-        run: pnpm test
+      - name: Test skill, dashboard, and viewer
+        timeout-minutes: 10
+        run: pnpm test --reporter=default --reporter=json --outputFile=.private/validation/skill-results.json
+
+      - name: Upload test timings
+        if: ${{ !cancelled() && hashFiles('.private/validation/skill-results.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: skill-test-results-${{ matrix.os }}
+          path: .private/validation/skill-results.json
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Test dashboard navigation in Chrome
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_BROWSER_CHANNEL: chrome
+          TMPDIR: ${{ github.workspace }}/.ci
+          TMP: ${{ github.workspace }}/.ci
+          TEMP: ${{ github.workspace }}/.ci
+        run: pnpm --filter @understand-anything/dashboard test:navigation
 
       - name: Test Python skill helpers
-        run: python -m unittest tests.skill.understand.test_merge_batch_graphs tests.skill.understand.test_merge_subdomain_graphs tests.skill.knowledge.test_parse_knowledge_base -v
+        run: python -m unittest tests.skill.understand.test_merge_batch_graphs tests.skill.understand.test_merge_subdomain_graphs tests.skill.understand.test_csharp_namespace_graph tests.skill.knowledge.test_parse_knowledge_base -v
+
+      - name: Test packed viewer in Chrome
+        timeout-minutes: 5
+        env:
+          PLAYWRIGHT_BROWSER_CHANNEL: chrome
+          TMPDIR: ${{ github.workspace }}/.ci
+          TMP: ${{ github.workspace }}/.ci
+          TEMP: ${{ github.workspace }}/.ci
+        run: pnpm --filter @understand-anything/dashboard test:viewer
+
+      - name: Upload verified viewer
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: understand-anything-viewer
+          path: .private/validation/understand-anything-viewer-*.tgz
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
