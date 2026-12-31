@@ -6,10 +6,8 @@ export function traverse(
   visitor: (node: TreeSitterNode) => void,
 ): void {
   visitor(node);
-  for (let i = 0; i < node.childCount; i++) {
-    const child = node.child(i);
-    if (child) traverse(child, visitor);
-  }
+  // Not child(i): it counts from the first child each time, the square of the width of a node.
+  for (const child of node.children) if (child) traverse(child, visitor);
 }
 
 /** Extract the unquoted string value from a string-like node. */

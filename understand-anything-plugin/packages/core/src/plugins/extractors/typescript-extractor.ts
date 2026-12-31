@@ -158,8 +158,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
     const exportedNames = new Set<string>();
     const bindings = createTypeScriptBindings(rootNode);
 
-    for (let i = 0; i < rootNode.childCount; i++) {
-      const node = rootNode.child(i);
+    for (const node of rootNode.children) { // not child(i), see traverse()
       if (!node) continue;
       this.processTopLevelNode(
         node,
@@ -289,10 +288,7 @@ export class TypeScriptExtractor implements LanguageExtractor {
         }
       }
 
-      for (let i = 0; i < node.childCount; i++) {
-        const child = node.child(i);
-        if (child) walkForCalls(child);
-      }
+      for (const child of node.children) if (child) walkForCalls(child); // not child(i), see traverse()
 
       if (pushedName) {
         functionStack.pop();
