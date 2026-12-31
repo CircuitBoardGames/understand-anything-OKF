@@ -12,7 +12,8 @@
  * So: candidates in preference order, each CHECKED before it is accepted, and a thrown error that
  * names everything tried when none of them holds. A wrong-but-plausible directory is never
  * returned. This is the same shape as `$PLUGIN_ROOT`'s existing existsSync gate in
- * generate-ignore.mjs, generalised so every script in this directory shares one implementation.
+ * generate-ignore.mjs, generalised for every script in this directory that looks the root up. Scripts
+ * that import core by a static relative path do not: a copy of those fails at once, naming the path.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
