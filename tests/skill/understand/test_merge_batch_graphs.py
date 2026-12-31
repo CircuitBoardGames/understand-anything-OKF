@@ -1413,6 +1413,19 @@ class LinkTestsTests(unittest.TestCase):
                     self.assertEqual(edges[0]["source"], prod["id"])
                     self.assertEqual(edges[0]["target"], test["id"])
 
+    def test_tagged_bare_test_is_not_paired_as_production_by_its_name(self) -> None:
+        # `test.test.mjs` names `test.mjs` as its production file by convention;
+        # the tag says that one is a test too, so there is nothing to link.
+        for tags, expected in ((["test"], (0, 0, 0, 0)), ([], (1, 0, 1, 0))):
+            with self.subTest(tags=tags):
+                candidate = _file_node("mcp/test.mjs", tags=tags)
+                test = _file_node("mcp/test.test.mjs")
+                nodes_by_id = {candidate["id"]: candidate, test["id"]: test}
+                edges: list[dict[str, Any]] = []
+
+                self.assertEqual(mbg.link_tests(nodes_by_id, edges), expected)
+                self.assertEqual(len(edges), expected[0])
+
     def test_bare_test_name_or_test_tag_alone_is_not_a_test(self) -> None:
         # Name without the tag, or the tag without the name convention, stays
         # production — so each edge here is prod↔prod and is dropped.
