@@ -7,7 +7,7 @@ npm_version="$1"
 repo="$(cd "$(dirname "$0")/../../.." && pwd -P)"
 dir="$(mktemp -d)"
 viewer=
-trap '[ -z "$viewer" ] || kill -- "-$viewer" 2>/dev/null || true; rm -rf "$dir"' EXIT
+trap '[ -z "$viewer" ] || { kill -- "-$viewer"; wait "$viewer"; } 2>/dev/null || true; rm -rf "$dir" || true' EXIT
 
 npm install --silent --no-audit --no-fund --prefix "$dir/npm" "npm@$npm_version"
 mkdir -p "$dir/project/.ua"

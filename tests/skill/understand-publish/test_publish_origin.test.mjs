@@ -54,6 +54,8 @@ describe('understand-publish', () => {
     ['https://user:SEC/RET@example.com/a/b.git', null],
     ['https://SEC/RET@example.com/a/b.git', null],
     ['https://SEC#RET@example.com/a/b.git', null],
+    ['https://CORP\\bob:SECRET@example.com/a/b.git', null],
+    ['hg::https://user:SECRET@example.com/a', null],
     ['git@example.com:a/b.git', 'git@example.com:a/b.git'],
     ['https://example.com/a/b.git', 'https://example.com/a/b.git'],
   ])('uploads the origin %s without its credentials', async (origin, expected) => {

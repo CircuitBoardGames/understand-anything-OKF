@@ -126,19 +126,16 @@ function git(dir, ...a) {
   }
 }
 
-/** The origin without what can hold a credential: user info, query and fragment. */
+/**
+ * The origin when it has a plain form, without user info, query and fragment. Any other form may hold a credential: null.
+ * A secret inside the path (https://host/TOKEN/a.git) looks like any other path, so it is sent.
+ */
 function originUrl(dir) {
   const raw = git(dir, "remote", "get-url", "origin");
-  if (!raw?.includes("://")) return raw?.replace(/^(?!git@)[^/]*@/, "") ?? null; // scp form or a path
-  // An "@" after the host: what stands before it may be a password with an unescaped "/", "?" or "#".
-  if (/:\/\/[^/?#]*[/?#].*@/.test(raw)) return null;
-  try {
-    const url = new URL(raw);
-    url.username = url.password = url.search = url.hash = "";
-    return url.href;
-  } catch {
-    return null; // It cannot be told apart from a credential, so it is not sent.
-  }
+  const url = /^((?:git\+)?(?:https?|ssh|git|ftps?):\/\/)(?:[^/?#\\\s]*@)?((?:[\p{L}\p{N}._-]+|\[[0-9a-f:.]+\])(?::\d+)?(?:\/[^?#@\\\s]*)?)(?:[?#][^@\\\s]*)?$/iu.exec(raw ?? "");
+  if (url) return /%40/i.test(url[2]) ? null : url[1] + url[2];
+  const scp = /^(?:(git@)|[^/\\\s]*@)?([\w.-]+:(?!:|\/\/)[^@\\\s]+)$/.exec(raw ?? "");
+  return scp ? (scp[1] ?? "") + scp[2] : null;
 }
 
 function slugify(s) {
